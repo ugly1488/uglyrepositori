@@ -1,4 +1,3 @@
-﻿#define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -18,7 +17,7 @@ int enemySunkCount = 0;  // сколько кораблей соперника �
 void setMsg(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    vsprintf(statusMsg, fmt, args);
+    vsprintf_s(statusMsg, sizeof(statusMsg), fmt, args);
     va_end(args);
 }
 
@@ -28,7 +27,7 @@ void clearInput(void) {
 }
 
 int letterToCol(char c) {
-    static const char* lat   = "ABCDEFGHIJ";
+    static const char* lat = "ABCDEFGHIJ";
     static const char* rusUp = "АБВГДЕЖЗИК";
     static const char* rusLo = "абвгдежзик";
 
@@ -295,7 +294,8 @@ int opponentTurn(void) {
             if (isSunk(id)) {
                 markShipAsSunk(id);   // весь корабль перекрашиваем в 'K' (☠)
                 setMsg("УБИЛ! Соперник потопил ваш корабль и ходит снова.");
-            } else {
+            }
+            else {
                 setMsg("ПОПАЛ! Соперник попал и ходит снова.");
             }
             return 1;
