@@ -6,9 +6,11 @@
 #include <stdarg.h>
 #include <time.h>
 
-char field[10][10];
-char shipId[10][10];
-char shotField[10][10];
+enum { N = 10 };   // размер поля — константа вместо #define
+
+char field[N][N];      // ваши корабли
+char shipId[N][N];     // ID кораблей (чтобы отличать потопленные)
+char shotField[N][N];  // ваши выстрелы по сопернику
 
 char statusMsg[256] = "Начало игры. Расставьте корабли.";
 int myAliveCount = 20;   // 4+3+3+2+2+2+1+1+1+1 = 20 клеток-палуб
@@ -17,7 +19,7 @@ int enemySunkCount = 0;  // сколько кораблей соперника �
 void setMsg(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    vsprintf_s(statusMsg, sizeof(statusMsg), fmt, args);
+    vsnprintf(statusMsg, sizeof(statusMsg), fmt, args);
     va_end(args);
 }
 
@@ -73,8 +75,8 @@ void printGlyph(char c) {
 }
 
 void matrx(void) {
-    for (int i = 0; i < 10; i++)
-        for (int j = 0; j < 10; j++) {
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) {
             field[i][j] = '.';
             shipId[i][j] = '.';
             shotField[i][j] = '.';
@@ -86,15 +88,15 @@ void showBoth(void) {
     printf("       ВАШИ КОРАБЛИ                  ВАШИ ВЫСТРЕЛЫ\n");
     printf("    А Б В Г Д Е Ж З И К           А Б В Г Д Е Ж З И К\n");
     printf("   ......................         ....................\n");
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < N; i++) {
         printf("%2d |", i + 1);
-        for (int j = 0; j < 10; j++) {
+        for (int j = 0; j < N; j++) {
             printGlyph(field[i][j]);
             printf(" ");
         }
         printf("|     ");
         printf("%2d |", i + 1);
-        for (int j = 0; j < 10; j++) {
+        for (int j = 0; j < N; j++) {
             printGlyph(shotField[i][j]);
             printf(" ");
         }
@@ -102,8 +104,8 @@ void showBoth(void) {
     }
     printf("   ......................         ....................\n");
 
-    printf("\nВаших клеток живых: %d из 20 | Потоплено у соперника: %d из 10\n",
-        myAliveCount, enemySunkCount);
+    printf("\nВаших клеток живых: %d из %d | Потоплено у соперника: %d из %d\n",
+        myAliveCount, 20, enemySunkCount, 10);
     printf("> %s\n", statusMsg);
 }
 
@@ -111,9 +113,9 @@ void show(void) {
     system("cls");
     printf("    А Б В Г Д Е Ж З И К\n");
     printf("   ......................\n");
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < N; i++) {
         printf("%2d |", i + 1);
-        for (int j = 0; j < 10; j++) {
+        for (int j = 0; j < N; j++) {
             printGlyph(field[i][j]);
             printf(" ");
         }
@@ -124,10 +126,11 @@ void show(void) {
 }
 
 // Проверка: можно ли поставить корабль (минимум 1 пустая клетка вокруг со всех сторон)
+// x — столбец 0..9, y — строка 0..9, dir: 1 — горизонт, 2 — вертикаль
 int canPlace(int x, int y, int dir, int size) {
     for (int k = 0; k < size; k++) {
         int cx = (dir == 1) ? x + k : x;
-        int cy = (dir == 1) ? y - 1 : y - 1 + k;
+        int cy = (dir == 1) ? y : y + k;
 
         // проверяем саму клетку и всех её соседей (8 направлений)
         for (int dy = -1; dy <= 1; dy++) {
@@ -135,7 +138,7 @@ int canPlace(int x, int y, int dir, int size) {
                 int nx = cx + dx;
                 int ny = cy + dy;
 
-                if (nx < 0 || nx > 9 || ny < 0 || ny > 9)
+                if (nx < 0 || nx >= N || ny < 0 || ny >= N)
                     continue;               // за полем — не мешает
 
                 if (field[ny][nx] != '.')
@@ -175,19 +178,21 @@ void placeShip(void) {
             clearInput();
 
             x = letterToCol(colCh);
+            int yIdx = y - 1;   // переводим строку 1..10 в индекс 0..9
 
-            if (x < 0 || dir < 1 || dir > 2 || y < 1 || y > 10) {
+            if (x < 0 || dir < 1 || dir > 2 || y < 1 || y > N) {
                 setMsg("Ошибка: столбец А-К, строка 1-10, направление 1 или 2.");
                 show();
                 continue;
             }
-            if ((dir == 1 && x + ships[s] - 1 > 9) || (dir == 2 && y + ships[s] - 1 > 10)) {
+            if ((dir == 1 && x + ships[s] - 1 >= N) ||
+                (dir == 2 && yIdx + ships[s] - 1 >= N)) {
                 setMsg("Ошибка: корабль не помещается на поле!");
                 show();
                 continue;
             }
 
-            if (!canPlace(x, y, dir, ships[s])) {
+            if (!canPlace(x, yIdx, dir, ships[s])) {
                 setMsg("Ошибка: корабли не должны касаться друг друга (минимум 1 клетка между ними)!");
                 show();
                 continue;
@@ -197,12 +202,12 @@ void placeShip(void) {
 
         for (int k = 0; k < ships[s]; k++) {
             if (dir == 1) {
-                field[y - 1][x + k] = 's';
-                shipId[y - 1][x + k] = (char)('0' + s);
+                field[yIdx][x + k] = 's';
+                shipId[yIdx][x + k] = (char)('0' + s);
             }
             else {
-                field[y - 1 + k][x] = 's';
-                shipId[y - 1 + k][x] = (char)('0' + s);
+                field[yIdx + k][x] = 's';
+                shipId[yIdx + k][x] = (char)('0' + s);
             }
         }
         setMsg("Корабль №%d (%d клеток) установлен. Осталось: %d.", s + 1, ships[s], 9 - s);
@@ -215,12 +220,12 @@ void placeShipRandom(void) {
 
     for (int s = 0; s < 10; s++) {
         while (1) {
-            int x = rand() % 10;          // столбец 0..9
-            int y = rand() % 10 + 1;      // строка 1..10
-            int dir = rand() % 2 + 1;     // 1 - гориз, 2 - верт
+            int x = rand() % N;      // столбец 0..9
+            int y = rand() % N;      // строка 0..9
+            int dir = rand() % 2 + 1; // 1 - гориз, 2 - верт
 
-            if ((dir == 1 && x + ships[s] - 1 > 9) ||
-                (dir == 2 && y + ships[s] - 1 > 10))
+            if ((dir == 1 && x + ships[s] - 1 >= N) ||
+                (dir == 2 && y + ships[s] - 1 >= N))
                 continue;
 
             if (!canPlace(x, y, dir, ships[s]))
@@ -228,12 +233,12 @@ void placeShipRandom(void) {
 
             for (int k = 0; k < ships[s]; k++) {
                 if (dir == 1) {
-                    field[y - 1][x + k] = 's';
-                    shipId[y - 1][x + k] = (char)('0' + s);
+                    field[y][x + k] = 's';
+                    shipId[y][x + k] = (char)('0' + s);
                 }
                 else {
-                    field[y - 1 + k][x] = 's';
-                    shipId[y - 1 + k][x] = (char)('0' + s);
+                    field[y + k][x] = 's';
+                    shipId[y + k][x] = (char)('0' + s);
                 }
             }
             break;
@@ -242,9 +247,10 @@ void placeShipRandom(void) {
     setMsg("Корабли расставлены автоматически!");
 }
 
+// Корабль потоплен, если не осталось ни одной целой клетки ('s') с этим id
 int isSunk(char id) {
-    for (int i = 0; i < 10; i++)
-        for (int j = 0; j < 10; j++)
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++)
             if (shipId[i][j] == id && field[i][j] == 's')
                 return 0;
     return 1;
@@ -252,8 +258,8 @@ int isSunk(char id) {
 
 // Пометить все клетки потопленного корабля как 'K'
 void markShipAsSunk(char id) {
-    for (int i = 0; i < 10; i++)
-        for (int j = 0; j < 10; j++)
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++)
             if (shipId[i][j] == id && field[i][j] == 'X')
                 field[i][j] = 'K';
 }
@@ -274,7 +280,7 @@ int opponentTurn(void) {
         clearInput();
 
         x = letterToCol(colCh);
-        if (x < 0 || y < 1 || y > 10) {
+        if (x < 0 || y < 1 || y > N) {
             setMsg("Мимо поля! Столбец А-К, строка 1-10.");
             continue;
         }
@@ -324,7 +330,7 @@ int myTurn(void) {
         clearInput();
 
         x = letterToCol(colCh);
-        if (x < 0 || y < 1 || y > 10) {
+        if (x < 0 || y < 1 || y > N) {
             setMsg("Мимо поля! Столбец А-К, строка 1-10.");
             continue;
         }
