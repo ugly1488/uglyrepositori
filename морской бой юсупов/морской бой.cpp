@@ -1,4 +1,3 @@
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -27,6 +26,9 @@ int myAliveCount = TOTAL_HP;    // Сколько моих клеток ещё �
 int enemyAliveCount = TOTAL_HP; // Сколько клеток соперника ещё живы
 int mySunkCount = 0;            // Сколько кораблей соперника я потопил
 
+/* Действие вне хода: 0 — нет, 1 — сдаться, 2 — начать заново */
+int g_action = 0;
+
 /* --- Вспомогательные функции --- */
 
 void setMsg(const char* fmt, ...) {
@@ -47,7 +49,7 @@ void clearInput(void) {
     }
 }
 
-/* Переводит букву столбца (латиница A-K или русские А-К без Ё) в индекс 0..9 */
+/* Переводит букву столбца (латиница A-J или русские А-К без Ё) в индекс 0..9 */
 int letterToCol(char c) {
     static const char* lat = "ABCDEFGHIJ";
     static const char* rusUp = "АБВГДЕЖЗИК";
@@ -86,6 +88,44 @@ void printGlyph(char c) {
     SetConsoleTextAttribute(h, attr);
     WriteConsoleW(h, &wch, 1, &written, NULL);
     SetConsoleTextAttribute(h, 7); // Возвращаем стандартный цвет
+}
+
+/* --- Чтение хода с поддержкой команд ---
+
+   Возвращает:
+     0 — обычный выстрел (заполнены colCh и y)
+     1 — команда "С" (сдаться)
+     2 — команда "Н" (начать заново)
+    -1 — ошибка ввода */
+int readMove(char* colCh, int* y) {
+    char buf[64];
+
+    if (fgets(buf, sizeof(buf), stdin) == NULL) {
+        fprintf(stderr, "\nВвод завершён. Выход из игры.\n");
+        exit(0);
+    }
+
+    /* Убираем пробелы в начале и перевод строки в конце */
+    char* p = buf;
+    while (*p == ' ' || *p == '\t') p++;
+    size_t len = strlen(p);
+    while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' ||
+                       p[len - 1] == ' '  || p[len - 1] == '\t')) {
+        p[--len] = '\0';
+    }
+
+    if (len == 0) return -1;
+
+    /* Команды: одна буква — С или Н */
+    if (len == 1) {
+        if (p[0] == 'С' || p[0] == 'с') return 1;
+        if (p[0] == 'Н' || p[0] == 'н') return 2;
+    }
+
+    /* Обычный ход: буква + число */
+    if (sscanf_s(p, " %c %d", colCh, 1, y) == 2) return 0;
+
+    return -1;
 }
 
 /* --- Инициализация и отрисовка --- */
@@ -129,6 +169,7 @@ void showBoth(void) {
     printf("\nВаших живых клеток: %d из %d | Потоплено у соперника: %d из %d\n",
         myAliveCount, TOTAL_HP, mySunkCount, MAX_SHIPS);
     printf("> %s\n", statusMsg);
+    printf("Команды: С — сдаться, Н — начать заново.\n");
 }
 
 /* Только своё поле (для расстановки) */
@@ -200,7 +241,7 @@ void placeShip(void) {
 
     for (int s = 0; s < MAX_SHIPS; s++) {
         show();
-        char colCh;
+        char colCh = 0;
         int x, y, dir;
         int attempts = 0;
 
@@ -374,21 +415,31 @@ void markShipAsSunk(char id) {
 }
 
 /* Ход соперника: он называет клетку, мы сообщаем результат.
-   Возвращает 1, если соперник попал и ходит снова, 0 — если промах (ход наш). */
+   Возвращает 1, если соперник попал и ходит снова, 0 — если промах (ход наш).
+   При команде С/Н устанавливает g_action и возвращает 0. */
 int opponentTurn(void) {
-    char colCh;
+    char colCh = 0;
     int x, y;
 
     while (1) {
         showBoth();
-        printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7): ");
+        printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7).\n"
+               "С — сдаться, Н — начать заново: ");
 
-        if (scanf_s(" %c %d", &colCh, 1, &y) != 2) {
-            setMsg("Ошибка: нужна буква и число!");
-            clearInput();
+        int res = readMove(&colCh, &y);
+
+        if (res == 1) { // Сдаться
+            g_action = 1;
+            return 0;
+        }
+        if (res == 2) { // Начать заново
+            g_action = 2;
+            return 0;
+        }
+        if (res == -1) {
+            setMsg("Ошибка: нужна буква и число (или команды С, Н)!");
             continue;
         }
-        clearInput();
 
         x = letterToCol(colCh);
         if (x < 0 || y < 1 || y > FIELD_SIZE) {
@@ -450,21 +501,31 @@ void markEnemyShipAsSunk(char id) {
     }
 }
 
-/* Мой ход. Возвращает 1, если попал/убил и ходит снова, 0 — если промах. */
+/* Мой ход. Возвращает 1, если попал/убил и ходит снова, 0 — если промах.
+   При команде С/Н устанавливает g_action и возвращает 0. */
 int myTurn(void) {
-    char colCh;
+    char colCh = 0;
     int x, y;
 
     while (1) {
         showBoth();
-        printf("\nВАШ ход. Введите клетку выстрела (например Б 7): ");
+        printf("\nВАШ ход. Введите клетку выстрела (например Б 7).\n"
+               "С — сдаться, Н — начать заново: ");
 
-        if (scanf_s(" %c %d", &colCh, 1, &y) != 2) {
-            setMsg("Ошибка: нужна буква и число!");
-            clearInput();
+        int res = readMove(&colCh, &y);
+
+        if (res == 1) { // Сдаться
+            g_action = 1;
+            return 0;
+        }
+        if (res == 2) { // Начать заново
+            g_action = 2;
+            return 0;
+        }
+        if (res == -1) {
+            setMsg("Ошибка: нужна буква и число (или команды С, Н)!");
             continue;
         }
-        clearInput();
 
         x = letterToCol(colCh);
         if (x < 0 || y < 1 || y > FIELD_SIZE) {
@@ -514,33 +575,68 @@ int main(void) {
 
     srand((unsigned int)time(NULL));
 
-    matrx();
+    int running = 1;
+    while (running) {
+        /* Сброс состояния перед каждой партией */
+        g_action = 0;
+        matrx();
+        myAliveCount = TOTAL_HP;
+        enemyAliveCount = TOTAL_HP;
+        mySunkCount = 0;
 
-    /* Расстановка моих кораблей: раскомментируй нужный вариант */
-    placeShipRandom();  // Автоматически
-    // placeShip();     // Вручную (ввод с клавиатуры)
+        /* Расстановка кораблей */
+        placeShipRandom();       // Автоматически
+        // placeShip();          // Вручную (ввод с клавиатуры)
 
-    placeEnemyShipsRandom(); // Соперник расставляется случайно
-    setMsg("Игра началась! Ваш ход.");
+        placeEnemyShipsRandom(); // Соперник расставляется случайно
+        setMsg("Игра началась! Ваш ход.");
 
-    int turn = 1; // 1 = ваш ход, 0 = ход соперника
+        int turn = 1; // 1 = ваш ход, 0 = ход соперника
 
-    while (myAliveCount > 0 && enemyAliveCount > 0) {
-        if (turn) {
-            turn = myTurn();        // Вернёт 1, если попал — ход остаётся у вас
+        while (myAliveCount > 0 && enemyAliveCount > 0 && g_action == 0) {
+            if (turn) {
+                turn = myTurn();        // Вернёт 1, если попал — ход остаётся у вас
+            }
+            else {
+                turn = opponentTurn();  // Вернёт 1, если соперник попал — ход остаётся у него
+            }
+        }
+
+        /* Итог партии */
+        showBoth();
+        if (g_action == 1) {
+            printf("\n\nВЫ СДАЛИСЬ. Соперник победил.\n");
+        }
+        else if (g_action == 2) {
+            printf("\n\nПартия отменена. Начинаем заново!\n");
+        }
+        else if (enemyAliveCount == 0) {
+            printf("\n\nПОЗДРАВЛЯЕМ! Вы победили!\n");
         }
         else {
-            turn = opponentTurn();  // Вернёт 1, если соперник попал — ход остаётся у него
+            printf("\n\nВЫ ПРОИГРАЛИ! Все ваши корабли потоплены.\n");
         }
-    }
 
-    /* Итог игры */
-    showBoth();
-    if (enemyAliveCount == 0) {
-        printf("\n\nПОЗДРАВЛЯЕМ! Вы победили!\n");
-    }
-    else {
-        printf("\n\nВЫ ПРОИГРАЛИ! Все ваши корабли потоплены.\n");
+        /* Меню после партии */
+        if (g_action == 2) {
+            /* «Начать заново» — сразу новая партия без вопросов */
+            continue;
+        }
+
+        int choice = -1;
+        while (1) {
+            printf("\n1 — сыграть ещё раз, 0 — выйти. Ваш выбор: ");
+            if (scanf_s("%d", &choice) != 1) {
+                clearInput();
+                choice = -1;
+                printf("Введите 1 или 0.\n");
+                continue;
+            }
+            clearInput();
+            if (choice == 0 || choice == 1) break;
+            printf("Введите 1 или 0.\n");
+        }
+        if (choice == 0) running = 0;
     }
 
     return 0;
