@@ -16,15 +16,12 @@ const int MAX_ATTEMPTS = 1000; // Защита от зависания при р
 /* --- Поля --- */
 char field[FIELD_SIZE][FIELD_SIZE];        // Мои корабли и мои попадания от соперника
 char shipId[FIELD_SIZE][FIELD_SIZE];       // ID моих кораблей ('0'..'9')
-char shotField[FIELD_SIZE][FIELD_SIZE];    // Мои выстрелы по сопернику
-char enemyField[FIELD_SIZE][FIELD_SIZE];   // Корабли соперника
-char enemyShipId[FIELD_SIZE][FIELD_SIZE];  // ID кораблей соперника
+char shotField[FIELD_SIZE][FIELD_SIZE];    // Мои выстрелы по сопернику ('.' — нет, 'o' — мимо, 'X' — попал, 'K' — убил)
 
 char statusMsg[MSG_BUF_SIZE] = "Начало игры. Расставьте корабли.";
 
 int myAliveCount = TOTAL_HP;    // Сколько моих клеток ещё живы
-int enemyAliveCount = TOTAL_HP; // Сколько клеток соперника ещё живы
-int mySunkCount = 0;            // Сколько кораблей соперника я потопил
+int mySunkCount = 0;            // Сколько кораблей соперника я потопил (по вашим словам)
 
 /* Действие вне хода: 0 — нет, 1 — сдаться, 2 — начать заново */
 int g_action = 0;
@@ -46,6 +43,22 @@ void clearInput(void) {
     if (c == EOF) {
         fprintf(stderr, "\nВвод завершён. Выход из игры.\n");
         exit(0);
+    }
+}
+
+/* Спрашивает число в диапазоне [min..max]. Возвращает выбранное число. */
+int askNumber(int min, int max, const char* prompt) {
+    int value;
+    while (1) {
+        printf("%s", prompt);
+        if (scanf_s("%d", &value) != 1) {
+            clearInput();
+            printf("Ошибка: введите число от %d до %d.\n", min, max);
+            continue;
+        }
+        clearInput();
+        if (value >= min && value <= max) return value;
+        printf("Ошибка: введите число от %d до %d.\n", min, max);
     }
 }
 
@@ -77,7 +90,7 @@ void printGlyph(char c) {
     switch (c) {
     case '.': wch = L'\x2665'; attr = 8; break;      // ♥ тёмно-серый (вода)
     case 's': wch = L'\x25A0'; attr = 15; break;     // ■ ярко-белый (целый корабль)
-    case 'X': wch = L'\x2716'; attr = 12; break;     // ✖ ярко-красный (попадание/ранен)
+    case 'X': wch = L'\x2716'; attr = 12; break;     // ✖ ярко-красный (попал/ранил)
     case 'K':
     case 'k': wch = L'\x2620'; attr = 4; break;      // ☠ бордовый (убит)
     case 'o': wch = L'\x00B7'; attr = 8; break;      // · тёмно-серый (промах)
@@ -136,8 +149,6 @@ void matrx(void) {
             field[i][j] = '.';
             shipId[i][j] = '.';
             shotField[i][j] = '.';
-            enemyField[i][j] = '.';
-            enemyShipId[i][j] = '.';
         }
     }
 }
@@ -146,7 +157,7 @@ void matrx(void) {
 void showBoth(void) {
     system("cls");
     printf(" ВАШИ КОРАБЛИ              ВАШИ ВЫСТРЕЛЫ\n");
-    printf(" А Б В Г Д Е Ж З И К       А Б В Г Д Е Ж З И К\n");
+    printf("    А Б В Г Д Е Ж З И К        А Б В Г Д Е Ж З И К\n");
     printf("    ....................      ....................\n");
 
     for (int i = 0; i < FIELD_SIZE; i++) {
@@ -206,28 +217,6 @@ int canPlace(int x, int y, int dir, int size) {
                     continue;
 
                 if (field[ny][nx] != '.')
-                    return 0;
-            }
-        }
-    }
-    return 1;
-}
-
-/* Проверка: можно ли ставить корабль на поле соперника */
-int canPlaceEnemy(int x, int y, int dir, int size) {
-    for (int k = 0; k < size; k++) {
-        int cx = (dir == 1) ? x + k : x;
-        int cy = (dir == 1) ? y - 1 : y - 1 + k;
-
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                int nx = cx + dx;
-                int ny = cy + dy;
-
-                if (nx < 0 || nx >= FIELD_SIZE || ny < 0 || ny >= FIELD_SIZE)
-                    continue;
-
-                if (enemyField[ny][nx] != '.')
                     return 0;
             }
         }
@@ -351,45 +340,6 @@ void placeShipRandom(void) {
     setMsg("Ваши корабли расставлены автоматически!");
 }
 
-/* Случайная расстановка кораблей соперника */
-void placeEnemyShipsRandom(void) {
-    const int ships[MAX_SHIPS] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 };
-
-    for (int s = 0; s < MAX_SHIPS; s++) {
-        int attempts = 0;
-        while (1) {
-            if (++attempts > MAX_ATTEMPTS) {
-                setMsg("Не удалось расставить корабли соперника.");
-                showBoth();
-                exit(1);
-            }
-
-            int x = rand() % FIELD_SIZE;
-            int y = (rand() % FIELD_SIZE) + 1;
-            int dir = rand() % 2 + 1;
-
-            if ((dir == 1 && x + ships[s] - 1 >= FIELD_SIZE) ||
-                (dir == 2 && y + ships[s] - 1 > FIELD_SIZE))
-                continue;
-
-            if (!canPlaceEnemy(x, y, dir, ships[s]))
-                continue;
-
-            for (int k = 0; k < ships[s]; k++) {
-                if (dir == 1) {
-                    enemyField[y - 1][x + k] = 's';
-                    enemyShipId[y - 1][x + k] = (char)('0' + s);
-                }
-                else {
-                    enemyField[y - 1 + k][x] = 's';
-                    enemyShipId[y - 1 + k][x] = (char)('0' + s);
-                }
-            }
-            break;
-        }
-    }
-}
-
 /* --- Логика боя: мои корабли под обстрелом --- */
 
 int isSunk(char id) {
@@ -477,31 +427,9 @@ int opponentTurn(void) {
     }
 }
 
-/* --- Логика боя: мои выстрелы по сопернику --- */
+/* --- Мой ход: стреляю по чужому полю, результат сообщаю сам ---
 
-int isEnemySunk(char id) {
-    for (int i = 0; i < FIELD_SIZE; i++) {
-        for (int j = 0; j < FIELD_SIZE; j++) {
-            if (enemyShipId[i][j] == id && enemyField[i][j] == 's') {
-                return 0; // Есть целая клетка -> не потоплен
-            }
-        }
-    }
-    return 1; // Потоплен
-}
-
-/* Красит все обстрелянные клетки потопленного корабля соперника в 'K' */
-void markEnemyShipAsSunk(char id) {
-    for (int i = 0; i < FIELD_SIZE; i++) {
-        for (int j = 0; j < FIELD_SIZE; j++) {
-            if (enemyShipId[i][j] == id && shotField[i][j] == 'X') {
-                shotField[i][j] = 'K';
-            }
-        }
-    }
-}
-
-/* Мой ход. Возвращает 1, если попал/убил и ходит снова, 0 — если промах.
+   Возвращает 1, если попал/убил и хожу снова, 0 — если промах.
    При команде С/Н устанавливает g_action и возвращает 0. */
 int myTurn(void) {
     char colCh = 0;
@@ -540,29 +468,32 @@ int myTurn(void) {
             continue;
         }
 
-        if (enemyField[cy][cx] == 's') {
-            /* Попали */
-            shotField[cy][cx] = 'X';
-            enemyAliveCount--;
+        /* Спрашиваем результат выстрела (со слов соперника) */
+        int r = askNumber(1, 3,
+            "\nРезультат выстрела:\n"
+            "  1 — мимо\n"
+            "  2 — попал (ранил)\n"
+            "  3 — убил (потопил)\n"
+            "Ваш выбор: ");
 
-            char id = enemyShipId[cy][cx];
-
-            if (isEnemySunk(id)) {
-                markEnemyShipAsSunk(id);
-                mySunkCount++;
-                setMsg("УБИЛ! Вы потопили корабль соперника и ходите снова.");
-                return 1; // Ход повторяется
-            }
-            else {
-                setMsg("ПОПАЛ! Корабль соперника ранен, вы ходите снова.");
-                return 1; // Ход повторяется
-            }
-        }
-        else {
-            /* Промах */
+        if (r == 1) {
+            /* Мимо */
             shotField[cy][cx] = 'o';
             setMsg("МИМО! Ход переходит сопернику.");
             return 0; // Ход переходит
+        }
+        else if (r == 2) {
+            /* Попал (ранил) */
+            shotField[cy][cx] = 'X';
+            setMsg("ПОПАЛ! Вы ходите снова.");
+            return 1; // Ход повторяется
+        }
+        else {
+            /* Убил (потопил) */
+            shotField[cy][cx] = 'K';
+            mySunkCount++;
+            setMsg("УБИЛ! Корабль соперника потоплен. Вы ходите снова.");
+            return 1; // Ход повторяется
         }
     }
 }
@@ -581,19 +512,37 @@ int main(void) {
         g_action = 0;
         matrx();
         myAliveCount = TOTAL_HP;
-        enemyAliveCount = TOTAL_HP;
         mySunkCount = 0;
 
-        /* Расстановка кораблей */
-        placeShipRandom();       // Автоматически
-        // placeShip();          // Вручную (ввод с клавиатуры)
+        /* --- Стартовое меню --- */
+        int placement = askNumber(1, 2,
+            "\n=== НОВАЯ ПАРТИЯ ===\n"
+            "Расстановка ваших кораблей:\n"
+            "  1 — вручную\n"
+            "  2 — случайно\n"
+            "Ваш выбор: ");
 
-        placeEnemyShipsRandom(); // Соперник расставляется случайно
-        setMsg("Игра началась! Ваш ход.");
+        int whoFirst = askNumber(1, 2,
+            "Кто ходит первым?\n"
+            "  1 — вы\n"
+            "  2 — соперник\n"
+            "Ваш выбор: ");
 
-        int turn = 1; // 1 = ваш ход, 0 = ход соперника
+        /* --- Расстановка ваших кораблей --- */
+        if (placement == 1) {
+            placeShip();          // Вручную
+        }
+        else {
+            placeShipRandom();    // Случайно
+        }
 
-        while (myAliveCount > 0 && enemyAliveCount > 0 && g_action == 0) {
+        /* Корабли соперника расставляет сам соперник — вы о них не знаете */
+        setMsg("Игра началась! %s ходит первым. Корабли соперника уже расставлены.",
+            (whoFirst == 1) ? "Вы" : "Соперник");
+
+        int turn = whoFirst; // 1 = ваш ход, 0 = ход соперника
+
+        while (myAliveCount > 0 && mySunkCount < MAX_SHIPS && g_action == 0) {
             if (turn) {
                 turn = myTurn();        // Вернёт 1, если попал — ход остаётся у вас
             }
@@ -610,8 +559,8 @@ int main(void) {
         else if (g_action == 2) {
             printf("\n\nПартия отменена. Начинаем заново!\n");
         }
-        else if (enemyAliveCount == 0) {
-            printf("\n\nПОЗДРАВЛЯЕМ! Вы победили!\n");
+        else if (mySunkCount >= MAX_SHIPS) {
+            printf("\n\nПОЗДРАВЛЯЕМ! Вы потопили все 10 кораблей соперника!\n");
         }
         else {
             printf("\n\nВЫ ПРОИГРАЛИ! Все ваши корабли потоплены.\n");
@@ -619,7 +568,7 @@ int main(void) {
 
         /* Меню после партии */
         if (g_action == 2) {
-            /* «Начать заново» — сразу новая партия без вопросов */
+            /* «Начать заново» — сразу новая партия (опять через меню настроек) */
             continue;
         }
 
