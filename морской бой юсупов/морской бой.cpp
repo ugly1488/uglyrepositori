@@ -110,7 +110,7 @@ int readMove(char* colCh, int* y) {
     while (*p == ' ' || *p == '\t') p++;
     size_t len = strlen(p);
     while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' ||
-                       p[len - 1] == ' '  || p[len - 1] == '\t')) {
+        p[len - 1] == ' ' || p[len - 1] == '\t')) {
         p[--len] = '\0';
     }
 
@@ -147,7 +147,7 @@ void showBoth(void) {
     system("cls");
     printf(" ВАШИ КОРАБЛИ              ВАШИ ВЫСТРЕЛЫ\n");
     printf(" А Б В Г Д Е Ж З И К       А Б В Г Д Е Ж З И К\n");
-    printf(" ....................      ....................\n");
+    printf("    ....................      ....................\n");
 
     for (int i = 0; i < FIELD_SIZE; i++) {
         printf("%2d |", i + 1);
@@ -164,7 +164,7 @@ void showBoth(void) {
         }
         printf("|\n");
     }
-    printf(" ....................      ....................\n");
+    printf("    ....................      ....................\n");
 
     printf("\nВаших живых клеток: %d из %d | Потоплено у соперника: %d из %d\n",
         myAliveCount, TOTAL_HP, mySunkCount, MAX_SHIPS);
@@ -424,7 +424,7 @@ int opponentTurn(void) {
     while (1) {
         showBoth();
         printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7).\n"
-               "С — сдаться, Н — начать заново: ");
+            "С — сдаться, Н — начать заново: ");
 
         int res = readMove(&colCh, &y);
 
@@ -510,7 +510,7 @@ int myTurn(void) {
     while (1) {
         showBoth();
         printf("\nВАШ ход. Введите клетку выстрела (например Б 7).\n"
-               "С — сдаться, Н — начать заново: ");
+            "С — сдаться, Н — начать заново: ");
 
         int res = readMove(&colCh, &y);
 
