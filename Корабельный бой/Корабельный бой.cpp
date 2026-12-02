@@ -1,26 +1,24 @@
-﻿#include <stdio.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <ctype.h>
 #include <windows.h>
 
-#define N 10
-#define HP 20   /* всего палуб во флоте */
-#define HMAX 200 /* глубина истории ходов */
+/* enum, а не const int: в чистом C (GCC/MinGW) размер массива
+   нельзя задавать через const int */
+enum { N = 10, HP = 20, HMAX = 200 };
 
-int my[N][N], en[N][N];
+int my[N][N], en[N][N];        /* my - ваши корабли, en - ваши выстрелы по противнику */
 
 typedef struct { int x[4][2], len, hit; } Ship;
 Ship ms[10];
-int mc, ph, pm, shot, om;   /* om - попадания противника в ваши корабли */
+int mc;                        /* сколько ваших кораблей стоит */
+int ph, pm, shot, om;          /* попадания, промахи, ваши выстрелы, попадания в вас */
 int wins = 0, losses = 0;
 const int fl[10] = { 4,3,3,2,2,2,1,1,1,1 };
 
-/* шапка таблицы на кириллице */
 const char* COLS = "А Б В Г Д Е Ж З И К";
-
-/* линия границы (20 черточек) - серым цветом */
 const char* BORD = "+--------------------+";
 
 /* ---------- история ходов для отката ---------- */
@@ -28,47 +26,62 @@ typedef struct {
     int en[N][N], my[N][N];   /* снимки полей до хода */
     int shot, ph, pm, om;     /* счётчики до хода */
     int hits[10];             /* попадания в ваши корабли до хода */
+    int who;                  /* чей это был ход: 0 - ваш, 1 - противника */
 } Move;
 Move hist[HMAX];
 int hn = 0;
+int undo_who = 0;             /* чей ход вернул последний откат */
 
-void save_move(void) {
+void save_move(int who) {
+    Move* m;
+    int i, r, c;
     if (hn >= HMAX) {                 /* история полна - сдвигаем */
         memmove(&hist[0], &hist[1], sizeof(Move) * (HMAX - 1));
         hn = HMAX - 1;
     }
-    Move* m = &hist[hn++];
-    memcpy(m->en, en, sizeof en);
-    memcpy(m->my, my, sizeof my);
+    m = &hist[hn++];
+    for (r = 0; r < N; r++)
+        for (c = 0; c < N; c++) {
+            m->en[r][c] = en[r][c];
+            m->my[r][c] = my[r][c];
+        }
     m->shot = shot; m->ph = ph; m->pm = pm; m->om = om;
-    for (int i = 0; i < 10; i++) m->hits[i] = ms[i].hit;
+    for (i = 0; i < 10; i++) m->hits[i] = ms[i].hit;
+    m->who = who;
 }
 
 int undo_move(void) {
-    if (!hn) { puts("Отменять нечего!"); return 0; }
+    Move* m;
+    int i, r, c;
+    if (!hn) { printf("Отменять нечего!\n"); return 0; }
     hn--;
-    Move* m = &hist[hn];
-    memcpy(en, m->en, sizeof en);
-    memcpy(my, m->my, sizeof my);
+    m = &hist[hn];
+    for (r = 0; r < N; r++)
+        for (c = 0; c < N; c++) {
+            en[r][c] = m->en[r][c];
+            my[r][c] = m->my[r][c];
+        }
     shot = m->shot; ph = m->ph; pm = m->pm; om = m->om;
-    for (int i = 0; i < 10; i++) ms[i].hit = m->hits[i];
+    for (i = 0; i < 10; i++) ms[i].hit = m->hits[i];
+    undo_who = m->who;
     pcol(14, "Ход отменён.\n");
     return 1;
 }
 
 /* команда отката: u/U, н/Н (CP1251 или UTF-8), пробелы игнорируются */
 int is_undo(const char* s) {
+    int len;
+    unsigned char b;
     while (*s == ' ' || *s == '\t') s++;
     if (!*s) return 0;
-    int len = (int)strlen(s);
+    len = (int)strlen(s);
     while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) len--;
     if (len != 1 && len != 2) return 0;
-    char c = s[0];
-    if (c == 'u' || c == 'U') return 1;
-    unsigned char b = (unsigned char)c;
+    b = (unsigned char)s[0];
+    if (b == 'u' || b == 'U') return 1;
     if (len == 1 && (b == 0xED || b == 0xCD)) return 1;   /* н или Н в CP1251 */
-    if (len == 2 && s[0] == (char)0xD0 &&
-        (s[1] == (char)0xBD || s[1] == (char)0x9D)) return 1; /* н или Н в UTF-8 */
+    if (len == 2 && b == 0xD0 &&
+        ((unsigned char)s[1] == 0xBD || (unsigned char)s[1] == 0x9D)) return 1; /* н/Н UTF-8 */
     return 0;
 }
 
@@ -77,6 +90,7 @@ int col_index(char cl);
 int read_line(char* buf, int n);
 int parse_int(const char* s, int* v);
 int parse_cell(const char* s, int* r, int* c);
+int parse_place(const char* s, int* r, int* c, int* hz);
 int surrender(const char* s);
 void bord(void);
 void clr(int b[N][N]);
@@ -89,7 +103,8 @@ void show(void);
 void show_score(void);
 void rules(void);
 int mark(void);
-void en_check(int r, int c);
+int en_check(int r, int c);
+int enemy_dead(void);
 Ship* find_my_ship(int r, int c);
 int you(void);
 int opp_move(void);
@@ -100,29 +115,26 @@ void game(void);
 void bord(void) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     SetConsoleTextAttribute(h, 8);
-    printf("%s", BORD);
-    SetConsoleTextAttribute(h, 7);
+    printf("%s\n", BORD);
 }
 
-/* ---------- безопасный ввод с ограничениями ---------- */
-
-/* читает строку не длиннее n-1 символа; лишнее отбрасывается */
+/* безопасный ввод */
 int read_line(char* buf, int n) {
+    int ch;
     if (!fgets(buf, n, stdin)) return 0;
-    if (!strchr(buf, '\n')) {                    /* строка длиннее буфера */
-        int ch;
+    if (!strchr(buf, '\n')) {
         while ((ch = getchar()) != '\n' && ch != EOF);
     }
     buf[strcspn(buf, "\n")] = '\0';
     return 1;
 }
 
-/* целое число из строки целиком: без мусора до и после */
 int parse_int(const char* s, int* v) {
+    char* end;
+    long x;
     while (*s == ' ' || *s == '\t') s++;
     if (!*s) return 0;
-    char* end;
-    long x = strtol(s, &end, 10);
+    x = strtol(s, &end, 10);
     if (end == s) return 0;
     while (*end == ' ' || *end == '\t') end++;
     if (*end != '\0') return 0;
@@ -130,14 +142,16 @@ int parse_int(const char* s, int* v) {
     return 1;
 }
 
-/* координата вида "Б2" (пробелы допускаются): строка 1..N, колонка А..К */
+/* "Б2" -> строка и колонка */
 int parse_cell(const char* s, int* r, int* c) {
+    char* end;
+    long rw;
+    int cc;
     while (*s == ' ' || *s == '\t') s++;
     if (!*s) return 0;
-    int cc = col_index(*s);
+    cc = col_index(*s);
     if (cc < 0) return 0;
-    char* end;
-    long rw = strtol(s + 1, &end, 10);
+    rw = strtol(s + 1, &end, 10);
     if (end == s + 1) return 0;
     while (*end == ' ' || *end == '\t') end++;
     if (*end != '\0') return 0;
@@ -146,7 +160,34 @@ int parse_cell(const char* s, int* r, int* c) {
     return 1;
 }
 
-/* "й" или "q" (можно с пробелами) */
+/* клетка + ориентация: "Б2 г" (горизонтально) или "Б2 в" (вертикально) */
+int parse_place(const char* s, int* r, int* c, int* hz) {
+    char* end;
+    long rw;
+    int cc;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s) return 0;
+    cc = col_index(*s);
+    if (cc < 0) return 0;
+    s++;
+    rw = strtol(s, &end, 10);
+    if (end == s) return 0;
+    s = end;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == 0xE3 || *s == 0xC3 || *s == 'g' || *s == 'G' || *s == 'h' || *s == 'H')
+        *hz = 1;                          /* г/G в CP1251 или латиницей */
+    else if (*s == 0xE2 || *s == 0xC2 || *s == 'v' || *s == 'V')
+        *hz = 0;                          /* в/В в CP1251 */
+    else return 0;
+    s++;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s != '\0') return 0;
+    if (rw < 1 || rw > N) return 0;
+    *r = (int)rw - 1; *c = cc;
+    return 1;
+}
+
+/* сдача: q или й (CP1251) */
 int surrender(const char* s) {
     while (*s == ' ' || *s == '\t') s++;
     if (!*s) return 0;
@@ -159,33 +200,35 @@ int surrender(const char* s) {
     return 0;
 }
 
-/* ---------- конец блока ввода ---------- */
+void clr(int b[N][N]) {
+    int r, c;
+    for (r = 0; r < N; r++) for (c = 0; c < N; c++) b[r][c] = 0;
+}
 
-void clr(int b[N][N]) { for (int r = 0; r < N; r++) for (int c = 0; c < N; c++) b[r][c] = 0; }
-
-/* буква колонки -> номер 0..9. Понимает латиницу и кириллицу (CP1251).
-   Буква Й в поле не используется, поэтому её пропускаем */
+/* буква колонки -> индекс (русские А-К в CP1251, латиница A-K) */
 int col_index(char cl) {
     unsigned char u = (unsigned char)cl;
-    if (u >= 'A' && u <= 'J') return u - 'A';            /* латиница большие */
-    if (u >= 'a' && u <= 'j') return u - 'a';            /* латиница строчные */
-    if (u >= 0xC0 && u <= 0xCA) {                        /* кириллица А..К */
-        if (u == 0xC9) return -1;                        /* Й - не колонка */
-        return u - 0xC0 - (u > 0xC9 ? 1 : 0);            /* после И сдвиг на 1 */
+    if (u >= 'A' && u <= 'J') return u - 'A';
+    if (u >= 'a' && u <= 'j') return u - 'a';
+    if (u >= 0xC0 && u <= 0xCA) {          /* А..К заглавные CP1251 */
+        if (u == 0xC9) return -1;          /* пропускаем Ё/З-подобные ловушки */
+        return u - 0xC0 - (u > 0xC9 ? 1 : 0);
     }
-    if (u >= 0xE0 && u <= 0xEA) {                        /* кириллица а..к */
+    if (u >= 0xE0 && u <= 0xEA) {          /* а..к строчные CP1251 */
         if (u == 0xE9) return -1;
         return u - 0xE0 - (u > 0xE9 ? 1 : 0);
     }
     return -1;
 }
 
+/* можно ли поставить корабль длины L из (r,c) с ориентацией hz */
 int can(int b[N][N], int r, int c, int L, int hz) {
-    for (int i = 0; i < L; i++) {
-        int rr = r + (hz ? 0 : i), cc = c + (hz ? i : 0);
+    int i, dr, dc, rr, cc, nr, nc;
+    for (i = 0; i < L; i++) {
+        rr = r + (hz ? 0 : i); cc = c + (hz ? i : 0);
         if (rr < 0 || rr >= N || cc < 0 || cc >= N || b[rr][cc]) return 0;
-        for (int dr = -1; dr < 2; dr++) for (int dc = -1; dc < 2; dc++) {
-            int nr = rr + dr, nc = cc + dc;
+        for (dr = -1; dr < 2; dr++) for (dc = -1; dc < 2; dc++) {
+            nr = rr + dr; nc = cc + dc;
             if (nr >= 0 && nr < N && nc >= 0 && nc < N && b[nr][nc] == 1) return 0;
         }
     }
@@ -193,23 +236,24 @@ int can(int b[N][N], int r, int c, int L, int hz) {
 }
 
 void put(int b[N][N], Ship s[], int* cnt, int r, int c, int L, int hz) {
-    for (int i = 0; i < L; i++) {
-        int rr = r + (hz ? 0 : i), cc = c + (hz ? i : 0);
+    int i, rr, cc;
+    for (i = 0; i < L; i++) {
+        rr = r + (hz ? 0 : i); cc = c + (hz ? i : 0);
         b[rr][cc] = 1; s[*cnt].x[i][0] = rr; s[*cnt].x[i][1] = cc;
     }
     s[*cnt].len = L; s[*cnt].hit = 0; (*cnt)++;
 }
 
 void rnd(int b[N][N], Ship s[], int* cnt) {
+    int k, r, c, hz;
     clr(b); *cnt = 0;
-    for (int k = 0; k < 10; k++)
+    for (k = 0; k < 10; k++)
         while (*cnt == k) {
-            int r = rand() % N, c = rand() % N, hz = rand() % 2;
+            r = rand() % N; c = rand() % N; hz = rand() % 2;
             if (can(b, r, c, fl[k], hz)) put(b, s, cnt, r, c, fl[k], hz);
         }
 }
 
-/* печать одного символа заданным цветом, после - возврат к белому */
 void pc(int col, char c) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     SetConsoleTextAttribute(h, col);
@@ -217,7 +261,6 @@ void pc(int col, char c) {
     SetConsoleTextAttribute(h, 7);
 }
 
-/* печать строки цветом (для сообщений о победе/поражении) */
 void pcol(int col, const char* s) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     SetConsoleTextAttribute(h, col);
@@ -226,37 +269,41 @@ void pcol(int col, const char* s) {
 }
 
 void show(void) {
+    int r, c;
     system("cls");
     printf("%8sМОИ ВЫСТРЕЛЫ%15sМОИ КОРАБЛИ\n", "", "");
-    printf("   "); bord(); printf("     "); bord(); putchar('\n');
+    printf("   "); bord(); printf("     "); bord();
+    printf("\n");
     printf("   |%s |     |%s |\n", COLS, COLS);
-    printf("   "); bord(); printf("     "); bord(); putchar('\n');
-    for (int r = 0; r < N; r++) {
+    printf("   "); bord(); printf("     "); bord();
+    printf("\n");
+    for (r = 0; r < N; r++) {
         printf("%2d |", r + 1);
-        for (int c = 0; c < N; c++) {
-            switch (en[r][c]) {          /* левое поле: ваши выстрелы */
-            case 0: pc(8, '.'); break;   /* серый   - не стреляли */
-            case 1: pc(9, 'o'); break;   /* голубой - промах */
-            case 2: pc(12, 'X'); break;  /* красный - попадание (ранен) */
-            case 3: pc(14, '#'); break;  /* жёлтый  - потоплен */
+        for (c = 0; c < N; c++) {
+            switch (en[r][c]) {
+            case 0: pc(8, '.'); break;   /* не стреляли */
+            case 1: pc(9, 'o'); break;   /* промах */
+            case 2: pc(12, 'X'); break;  /* попадание (ранен) */
+            case 3: pc(14, 'X'); break;  /* потопленный */
             }
         }
         printf("| %2d |", r + 1);
-        for (int c = 0; c < N; c++) {
-            switch (my[r][c]) {          /* правое поле: ваши корабли */
-            case 0: pc(8, '.'); break;   /* серый   - пусто */
-            case 1: pc(10, '#'); break;  /* зелёный - ваш корабль */
-            case 2: pc(9, 'o'); break;   /* голубой - противник промахнулся */
-            case 3: pc(12, 'X'); break;  /* красный - ранен ваш корабль */
-            case 4: pc(14, 'X'); break;  /* жёлтый  - ваш корабль потоплен */
+        for (c = 0; c < N; c++) {
+            switch (my[r][c]) {
+            case 0: pc(8, '.'); break;   /* пусто */
+            case 1: pc(10, '#'); break;  /* ваш корабль */
+            case 2: pc(9, 'o'); break;   /* мимо вас */
+            case 3: pc(12, 'X'); break;  /* ранен */
+            case 4: pc(14, 'X'); break;  /* убит */
             }
         }
         printf("|\n");
     }
-    printf("   "); bord(); printf("     "); bord(); putchar('\n');
+    printf("   "); bord(); printf("     "); bord();
+    printf("\n");
     printf("Мои выстрелы: %d (попаданий %d, промахов %d). В меня попали: %d\n", shot, ph, pm, om);
-    puts("Легенда: . - не стреляли, o - промах, X - попадание (красный), потопленный - жёлтый");
-    puts("[u/н] - отменить ход | [й/q] - сдаться");
+    printf("Легенда: . - не стреляли, o - промах, X - попадание (красный), потопленный - жёлтый\n");
+    printf("[u/н] - отменить ход | [й/q] - сдаться\n");
     fflush(stdout);
 }
 
@@ -265,346 +312,282 @@ void show_score(void) {
 }
 
 void rules(void) {
-    puts("\n================= ПРАВИЛА И КЛАВИШИ =================");
-    puts("Игроки по очереди стреляют по полю противника.");
-    puts("Перед партией вы выбираете, кто стреляет первым.");
-    puts("Флот каждого: 1 корабль 4 палубы, 2 корабля 3 палубы,");
-    puts("3 корабля 2 палубы, 4 корабля 1 палуба.");
-    puts("Корабли не касаются друг друга даже углами.");
-    puts("Координаты вводятся как колонка + строка, например Б2.");
-    puts("Поле ограничено: строки 1-10, колонки А-К (или A-K латиницей).");
-    puts("Можно вводить и русские, и латинские буквы (Б2 или B2).");
-    puts("");
-    puts("--- ВВОД И КЛАВИШИ ---");
-    puts("x / х  - попадание (ваш выстрел по противнику).");
-    puts("0 / o / о  - промах (ваш выстрел).");
-    puts("u / н  - ОТМЕНА:");
-    puts("  вместо координаты - откат последнего хода");
-    puts("  (можно вводить несколько раз подряд);");
-    puts("  на вопросе «Результат» - отменить выбор клетки");
-    puts("  и ввести координату заново.");
-    puts("й / q  - сдаться (засчитывается поражение).");
-    puts("В расстановке кораблей u - убрать последний корабль.");
-    puts("");
-    puts("--- КАК ИГРАЕТ ПРОГРАММА ---");
-    puts("Вы сами честно отмечаете результат своего выстрела (x/0).");
-    puts("Программа сама определяет: ранил (корабль подбит");
-    puts("не до конца) или убил (корабль потоплен целиком).");
-    puts("Для выстрелов противника вы называете координаты -");
-    puts("попадания в ваши корабли программа видит сама:");
-    puts("отмечает «ранен»/«убит» и перекрашивает палубы.");
-    puts("");
-    puts("--- ЦВЕТОВАЯ ЛЕГЕНДА ---");
-    puts(". - серый, не стреляли / пусто");
-    puts("o - голубой, промах");
-    puts("X - красный, попадание (ранен)");
-    puts("# - жёлтый, потопленный корабль");
-    puts("");
-    puts("Победа - потопить все 20 палуб противника.");
-    puts("Поражение - когда в вас попали 20 раз.");
-    puts("======================================================");
-    printf("Нажмите Enter, чтобы вернуться в меню... ");
-    while (getchar() != '\n');
+    printf("\n================= ПРАВИЛА И КЛАВИШИ =================\n");
+    printf("Игроки по очереди стреляют по полю противника.\n");
+    printf("Перед партией вы выбираете, кто стреляет первым.\n");
+    printf("Флот каждого: 1 корабль 4 палубы, 2 корабля 3 палубы,\n");
+    printf("3 корабля 2 палубы, 4 корабля 1 палуба.\n");
+    printf("Корабли не касаются друг друга даже углами.\n");
+    printf("Координаты вводятся как колонка + строка, например Б2.\n");
+    printf("Поле ограничено: строки 1-10, колонки А-К (или A-K латиницей).\n");
+    printf("Можно вводить и русские, и латинские буквы (Б2 или B2).\n\n");
+    printf("--- ВВОД И КЛАВИШИ ---\n");
+    printf("x / х  - попадание (ваш выстрел по противнику).\n");
+    printf("0 / o / о  - промах (ваш выстрел).\n");
+    printf("u / н  - ОТМЕНА:\n");
+    printf("  вместо координаты - откат последнего хода\n");
+    printf("  (можно вводить несколько раз подряд);\n");
+    printf("  на вопросе «Результат» - отменить выбор клетки\n");
+    printf("  и ввести координату заново.\n");
+    printf("й / q  - сдаться (засчитывается поражение).\n");
+    printf("В расстановке кораблей u - убрать последний корабль.\n\n");
+    printf("--- КАК ИГРАЕТ ПРОГРАММА ---\n");
+    printf("Вы сами честно отмечаете результат своего выстрела (x/0).\n");
+    printf("Программа сама определяет: ранил (корабль подбит\n");
+    printf("не до конца) или убил (корабль потоплен целиком).\n");
+    printf("Для выстрелов противника вы называете координаты -\n");
+    printf("попадания в ваши корабли программа видит сама:\n");
+    printf("отмечает «ранен»/«убил» и перекрашивает палубы.\n");
 }
 
-/* ручная отметка результата: 1 - попадание, 0 - промах, -1 - отмена */
+/* ---------- результат вашего выстрела: 1 - попадание, 2 - промах, 0 - отмена клетки ---------- */
 int mark(void) {
     char buf[8];
+    unsigned char a, b;
     while (1) {
         printf("Результат: x - попадание, 0 - промах, u - отменить клетку: ");
         if (!read_line(buf, sizeof buf)) return 0;
-        if (is_undo(buf)) return -1;
-        if (buf[0] && buf[1] == '\0') {
-            char a = (char)tolower((unsigned char)buf[0]);
-            if (a == 'x' || (unsigned char)buf[0] == 0xF5 || (unsigned char)buf[0] == 0xD5) return 1; /* x/х/Х */
-            if (a == '0' || a == 'o' || (unsigned char)buf[0] == 0xEE || (unsigned char)buf[0] == 0xCE) return 0; /* 0/o/о/О */
-        }
-        puts("Введите ровно один символ: x или 0!");
+        if (is_undo(buf)) return 0;
+        a = (unsigned char)buf[0];
+        b = (unsigned char)buf[1];
+        /* x или х (CP1251: 0xF5/0xD5, UTF-8: D1 85 / D0 A5) */
+        if ((a == 'x' || a == 'X' || a == 0xF5 || a == 0xD5) && b == 0) return 1;
+        if (a == 0xD1 && b == 0x85) return 1;
+        if (a == 0xD0 && b == 0xA5) return 1;
+        /* 0, o, о (CP1251: 0xEE/0xCE, UTF-8: D0 BE / D0 9E) */
+        if ((a == '0' || a == 'o' || a == 'O' || a == 0xEE || a == 0xCE) && b == 0) return 2;
+        if (a == 0xD0 && b == 0xBE) return 2;
+        if (a == 0xD0 && b == 0x9E) return 2;
+        printf("Не понял ответ. Введите x, 0 или u.\n");
     }
 }
 
-/* анализ поля противника после попадания: ранил или убил.
-   Соседние по стороне X - это один корабль (корабли не касаются).
-   Если у группы есть непрострелянный сосед - ранил.
-   Если группа прямая и закрыта со всех сторон - убил. */
-void en_check(int r, int c) {
-    static const int dr4[4] = { -1, 1, 0, 0 }, dc4[4] = { 0, 0, -1, 1 };
-    int comp[HP][2], n = 0;
-    int st[HP][2], top = 0;
-    int vis[N][N] = { 0 };
-
-    st[top][0] = r; st[top][1] = c; vis[r][c] = 1; top++;
-    while (top) {
-        top--;
-        int rr = st[top][0], cc = st[top][1];
-        comp[n][0] = rr; comp[n][1] = cc; n++;
-        for (int d = 0; d < 4; d++) {
-            int nr = rr + dr4[d], nc = cc + dc4[d];
-            if (nr >= 0 && nr < N && nc >= 0 && nc < N && en[nr][nc] == 2 && !vis[nr][nc]) {
-                vis[nr][nc] = 1; st[top][0] = nr; st[top][1] = nc; top++;
+/* убит ли корабль противника, в который только что попали.
+   1 - убит (перекрашивает и обводит водой), 0 - ещё жив (ранен) */
+int en_check(int r, int c) {
+    int comp[100][2], n = 0;
+    int i, j, dr, dc, rr, cc, dead;
+    comp[n][0] = r; comp[n][1] = c; n++;
+    /* собираем все клетки корабля: связные по вертикали/горизонтали попадания */
+    for (i = 0; i < n; i++)
+        for (dr = -1; dr < 2; dr++)
+            for (dc = -1; dc < 2; dc++) {
+                if ((dr == 0) == (dc == 0)) continue;   /* диагонали и центр пропускаем */
+                rr = comp[i][0] + dr; cc = comp[i][1] + dc;
+                if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+                if (en[rr][cc] != 2) continue;
+                for (j = 0; j < n; j++)
+                    if (comp[j][0] == rr && comp[j][1] == cc) break;
+                if (j == n) { comp[n][0] = rr; comp[n][1] = cc; n++; }
             }
-        }
-    }
-
-    /* попадания должны лежать в одну линию (ряд или колонку) */
-    int straight = 1;
-    for (int i = 1; i < n; i++)
-        if (comp[i][0] != comp[0][0] && comp[i][1] != comp[0][1]) { straight = 0; break; }
-
-    /* есть ли непрострелянные соседи у группы */
-    int open = 0;
-    for (int i = 0; i < n && !open; i++)
-        for (int d = 0; d < 4; d++) {
-            int nr = comp[i][0] + dr4[d], nc = comp[i][1] + dc4[d];
-            if (nr >= 0 && nr < N && nc >= 0 && nc < N && en[nr][nc] == 0) { open = 1; break; }
-        }
-
-    if (n > 4) { pcol(14, "Похоже, отметки неверны: попадания длиннее 4 палуб!\n"); return; }
-    if (!straight) { pcol(14, "Похоже, отметки неверны: попадания под углом!\n"); return; }
-    if (open) {
-        pcol(12, "Попадание! Ранил!\n");
-    }
-    else {
-        for (int i = 0; i < n; i++) en[comp[i][0]][comp[i][1]] = 3;   /* палубы перекрашены в жёлтый */
-        pcol(14, "Попадание! Убил!\n");
-    }
+    /* вокруг корабля не должно остаться невыстрелянных клеток */
+    dead = 1;
+    for (i = 0; i < n && dead; i++)
+        for (dr = -1; dr < 2 && dead; dr++)
+            for (dc = -1; dc < 2 && dead; dc++) {
+                if (!dr && !dc) continue;
+                rr = comp[i][0] + dr; cc = comp[i][1] + dc;
+                if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+                if (en[rr][cc] == 0) dead = 0;
+            }
+    if (!dead) return 0;
+    /* убит: перекрашиваем палубы и окружаем водой */
+    for (i = 0; i < n; i++) en[comp[i][0]][comp[i][1]] = 3;
+    for (i = 0; i < n; i++)
+        for (dr = -1; dr < 2; dr++)
+            for (dc = -1; dc < 2; dc++) {
+                if (!dr && !dc) continue;
+                rr = comp[i][0] + dr; cc = comp[i][1] + dc;
+                if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+                if (en[rr][cc] == 0) en[rr][cc] = 1;
+            }
+    printf("Убил!\n");
+    return 1;
 }
 
-/* поиск вашего корабля по клетке */
+int enemy_dead(void) {
+    int r, c, s = 0;
+    for (r = 0; r < N; r++)
+        for (c = 0; c < N; c++)
+            if (en[r][c] == 3) s++;
+    return s >= HP;
+}
+
 Ship* find_my_ship(int r, int c) {
-    for (int i = 0; i < mc; i++)
-        for (int j = 0; j < ms[i].len; j++)
+    int i, j;
+    for (i = 0; i < mc; i++)
+        for (j = 0; j < ms[i].len; j++)
             if (ms[i].x[j][0] == r && ms[i].x[j][1] == c) return &ms[i];
     return NULL;
 }
 
+/* ---------- ваш ход. 0 - ход сделан, 1 - победа, -1 - сдача, 2 - откат ---------- */
 int you(void) {
-    puts("--- Ваш ход ---");
     char buf[32];
+    int r, c, res;
     while (1) {
-        printf("Выстрел (Пример: Б2), u - отменить ход, й - сдаться: ");
+        printf("Ваш выстрел (например Б2). u - отмена хода, q - сдаться: ");
         if (!read_line(buf, sizeof buf)) return -1;
+        if (is_undo(buf)) { if (undo_move()) return 2; continue; }
         if (surrender(buf)) return -1;
-        if (is_undo(buf)) { undo_move(); show(); continue; }
-        int r, c;
-        if (!parse_cell(buf, &r, &c)) { puts("Ошибка: колонка А-К, строка 1-10 (пример: Б2)!"); continue; }
-        if (en[r][c] != 0) { puts("Сюда уже стреляли!"); continue; }
-
-        int res = mark();
-        if (res == -1) continue;    /* клетка выбрана случайно - вводим заново */
-
-        save_move();                /* снимок до применения хода */
+        if (!parse_cell(buf, &r, &c)) {
+            printf("Не понял координату. Пример: Б2 или B2.\n");
+            continue;
+        }
+        if (en[r][c] != 0) { printf("Здесь уже стреляли!\n"); continue; }
+        res = mark();
+        if (res == 0) continue;   /* отменили клетку - вводим координату заново */
+        save_move(0);
         shot++;
-        en[r][c] = res ? 2 : 1;     /* 2 = X (попадание), 1 = o (промах) */
-        if (res) ph++;
+        if (res == 1) {
+            en[r][c] = 2; ph++;
+            if (!en_check(r, c)) printf("Ранил.\n");
+        }
+        else {
+            en[r][c] = 1; pm++;
+            printf("Мимо.\n");
+        }
         show();
-        if (res) en_check(r, c);    /* ранил или убил */
-        else pcol(9, "Мимо!\n");
-        if (ph == HP) return 1;     /* флот противника потоплен */
-        if (res == 0) return 0;     /* промах - ход противника */
+        if (enemy_dead()) return 1;
+        return 0;
     }
 }
 
-/* ход противника по вашему полю. Программа знает ваши корабли и сама
-   определяет результат: мимо, ранил или убил.
-   возвращает 1 - ваш флот потоплен (поражение), 0 - противник промахнулся */
+/* ---------- ход противника. 0 - ход сделан, 1 - ваш флот убит, -1 - сдача, 2 - откат ---------- */
 int opp_move(void) {
-    puts("--- Ход противника: называйте его выстрелы ---");
     char buf[32];
+    int r, c, i, dr, dc, rr, cc;
+    Ship* s;
     while (1) {
-        printf("Куда стрелял противник (Пример: Б2), u - отменить ход: ");
-        if (!read_line(buf, sizeof buf)) continue;
-        if (is_undo(buf)) { undo_move(); show(); continue; }
-        int r, c;
-        if (!parse_cell(buf, &r, &c)) { puts("Ошибка: колонка А-К, строка 1-10 (пример: Б2)!"); continue; }
-        if (my[r][c] > 1) { puts("Этот выстрел уже отмечен!"); continue; }
-
-        Ship* sp = find_my_ship(r, c);
-
-        save_move();                /* снимок до применения хода */
-        if (sp) {
-            om++; sp->hit++;
-            if (sp->hit == sp->len) {
-                pcol(12, "Попадание! Убил ваш корабль!\n");
-                for (int j = 0; j < sp->len; j++)          /* весь корабль - жёлтый крест */
-                    my[sp->x[j][0]][sp->x[j][1]] = 4;
+        printf("Ход противника: назовите клетку (например Б2). u - отмена хода, q - сдаться: ");
+        if (!read_line(buf, sizeof buf)) return -1;
+        if (is_undo(buf)) { if (undo_move()) return 2; continue; }
+        if (surrender(buf)) return -1;
+        if (!parse_cell(buf, &r, &c)) {
+            printf("Не понял координату. Пример: Б2 или B2.\n");
+            continue;
+        }
+        if (my[r][c] >= 2) { printf("Туда уже стреляли!\n"); continue; }
+        save_move(1);
+        if (my[r][c] == 1) {
+            s = find_my_ship(r, c);
+            om++; s->hit++;
+            if (s->hit >= s->len) {
+                for (i = 0; i < s->len; i++) my[s->x[i][0]][s->x[i][1]] = 4;
+                for (i = 0; i < s->len; i++)
+                    for (dr = -1; dr < 2; dr++)
+                        for (dc = -1; dc < 2; dc++) {
+                            rr = s->x[i][0] + dr; cc = s->x[i][1] + dc;
+                            if (rr < 0 || rr >= N || cc < 0 || cc >= N) continue;
+                            if (my[rr][cc] == 0) my[rr][cc] = 2;  /* вода вокруг убитого */
+                        }
+                printf("Противник попал: ваш корабль УБИТ!\n");
             }
             else {
-                pcol(12, "Попадание! Ранил!\n");
                 my[r][c] = 3;
+                printf("Противник попал: ваш корабль ранен.\n");
             }
         }
         else {
-            pcol(9, "Мимо!\n");
-            my[r][c] = 2;           /* o - противник промахнулся */
+            my[r][c] = 2;
+            printf("Противник промахнулся.\n");
         }
         show();
-        if (om == HP) return 1;     /* все 20 ваших палуб поражены */
-        if (sp == NULL) return 0;   /* противник промахнулся - снова ваш ход */
+        if (om >= HP) return 1;   /* все 20 палуб вашего флота накрыты */
+        return 0;
     }
 }
 
+/* ---------- расстановка вашего флота ---------- */
 void setup(void) {
-    printf("1 - расставить самому, 2 - случайно: ");
-    int t = 0;
-    {
-        char buf[8];
-        if (read_line(buf, sizeof buf) && parse_int(buf, &t) && t == 1) {
-            clr(my); mc = 0;
-            puts("Формат: колонка строка h/v (пример: б 5 h), u - отменить");
-            char buf[64];
-            while (mc < 10) {
-                HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
-                /* поле в рамке */
-                printf("    "); bord(); putchar('\n');
-                printf("    |%s |\n", COLS);
-                printf("    "); bord(); putchar('\n');
-                for (int i = 0; i < N; i++) {
-                    printf("%2d |", i + 1);
-                    for (int j = 0; j < N; j++) {
-                        if (my[i][j]) pc(10, '#');
-                        else { SetConsoleTextAttribute(h, 8); putchar('.'); putchar(' '); SetConsoleTextAttribute(h, 7); }
-                    }
-                    printf("|\n");
+    char buf[64];
+    int k, r, c, hz, i;
+    Ship* s;
+    clr(my); clr(en); mc = 0;
+    shot = ph = pm = om = 0; hn = 0;
+    printf("Расстановка кораблей.\n");
+    printf("1 - случайная расстановка, 2 - вручную: ");
+    if (!read_line(buf, sizeof buf) || buf[0] != '2') {
+        rnd(my, ms, &mc);
+        printf("Флот расставлен случайно.\n");
+        return;
+    }
+    for (k = 0; k < 10; k++) {
+        while (1) {
+            show();
+            printf("Корабль %d из 10 (%d палубы): клетка и ориентация,\n", k + 1, fl[k]);
+            printf("например 'Б2 г' или 'Б2 в'. u - убрать предыдущий корабль: ");
+            if (!read_line(buf, sizeof buf)) return;
+            if (is_undo(buf)) {
+                if (mc > 0) {
+                    s = &ms[mc - 1];
+                    for (i = 0; i < s->len; i++) my[s->x[i][0]][s->x[i][1]] = 0;
+                    mc--;
+                    printf("Последний корабль убран.\n");
                 }
-                printf("    "); bord(); putchar('\n');
-                SetConsoleTextAttribute(h, 7);
-                printf("%d палуб, стоит %d/10: ", fl[mc], mc);
-                if (!read_line(buf, sizeof buf)) continue;
-
-                /* ограничение: не более трёх коротких полей (колонка, строка, ориентация) */
-                char t1[8], t2[8], t3[8];
-                int k = sscanf(buf, "%7s %7s %7s", t1, t2, t3);
-                if (k >= 1 && t1[1] == '\0' &&
-                    (t1[0] == 'u' || t1[0] == 'U' ||
-                        (unsigned char)t1[0] == 0xE3 || (unsigned char)t1[0] == 0xC3)) {
-                    if (mc) {
-                        mc--;
-                        for (int j = 0; j < ms[mc].len; j++) my[ms[mc].x[j][0]][ms[mc].x[j][1]] = 0;
-                    }
-                    else puts("Нечего удалять!");
-                    continue;
-                }
-                if (k != 3 || t1[1] != '\0' || t3[1] != '\0') { puts("Ошибка: формат б 5 h!"); continue; }
-                int rw;
-                if (!parse_int(t2, &rw)) { puts("Ошибка: строка - число 1-10!"); continue; }
-
-                int r = rw - 1, c = col_index(t1[0]), hz;
-                /* ориентация: h/v латиницей, в/г кириллицей (в = горизонталь, г = вертикаль) */
-                char o = t3[0];
-                if (o == 'h' || o == 'v') hz = (o == 'h');
-                else if ((unsigned char)o == 0xE2 || (unsigned char)o == 0xC2) hz = 1;      /* в */
-                else if ((unsigned char)o == 0xE3 || (unsigned char)o == 0xC3) hz = 0;      /* г */
-                else hz = -1;
-                if (r < 0 || r >= N || c < 0 || c >= N || hz < 0) { puts("Ошибка: колонка А-К, строка 1-10, h или v!"); continue; }
-                if (!can(my, r, c, fl[mc], hz)) { puts("Нельзя: выйдет за поле или коснётся другого!"); continue; }
-                put(my, ms, &mc, r, c, fl[mc], hz);
+                else printf("Убирать нечего!\n");
+                continue;
             }
-            SetConsoleTextAttribute(GetStdHandle(STD_OUTPUT_HANDLE), 7);
-            puts("Все корабли расставлены!\n");
-            return;
+            if (!parse_place(buf, &r, &c, &hz)) {
+                printf("Не понял. Формат: Б2 г (горизонтально) или Б2 в (вертикально).\n");
+                continue;
+            }
+            if (!can(my, r, c, fl[k], hz)) {
+                printf("Здесь корабль не поместится (границы или соседний корабль).\n");
+                continue;
+            }
+            put(my, ms, &mc, r, c, fl[k], hz);
+            break;
         }
     }
-    rnd(my, ms, &mc);
+    printf("Флот расставлен!\n");
 }
 
+/* ---------- партия ---------- */
 void game(void) {
-    ph = pm = shot = om = 0;
-    clr(my); clr(en);
-    mc = 0;
-    hn = 0;                     /* история ходов очищается на новую партию */
-
+    char buf[16];
+    int turn, res;
     setup();
-
-    /* выбор, кто ходит первым */
-    int first = 0;
-    char buf[8];
-    while (first != 1 && first != 2) {
-        printf("Кто стреляет первым? 1 - вы, 2 - противник: ");
-        if (!read_line(buf, sizeof buf) || !parse_int(buf, &first) || (first != 1 && first != 2)) {
-            first = 0;
-            puts("Ошибка ввода! Введите 1 или 2.");
-        }
-    }
-    int opp_started = (first == 2);
-
-    puts("\nВы стреляете по полю противника и сами отмечаете результат (x/0).");
-    puts("Программа скажет: ранил или убил. Ваши корабли она отслеживает сама.");
-    puts("Отмена последнего хода: u или н (можно несколько раз подряд).");
-    puts("Победа - 20 попаданий в противника. Поражение - 20 попаданий в вас. й - сдаться.\n");
     show();
-
+    printf("Кто стреляет первым? 1 - вы, 2 - противник: ");
+    if (!read_line(buf, sizeof buf)) return;
+    turn = (buf[0] == '2') ? 1 : 0;
     while (1) {
-        if (opp_started) {          /* противник стреляет первым */
-            opp_started = 0;
-            if (opp_move()) {
-                pcol(12, "\nПоражение! Ваш флот потоплен.\n");
-                losses++;
-                break;
-            }
-            continue;               /* противник промахнулся - снова ваш ход */
+        if (turn == 0) {
+            res = you();
+            if (res == 1) { wins++; pcol(10, "\nПОБЕДА! Флот противника уничтожен.\n"); break; }
+            if (res == -1) { losses++; pcol(12, "\nВы сдались - поражение.\n"); break; }
         }
-
-        int res = you();
-        if (res == 1) {
-            pcol(10, "\nПобеда! Флот противника потоплен.\n");
-            wins++;
-            break;
+        else {
+            res = opp_move();
+            if (res == 1) { losses++; pcol(12, "\nПОРАЖЕНИЕ. Ваш флот уничтожен.\n"); break; }
+            if (res == -1) { losses++; pcol(12, "\nВы сдались - поражение.\n"); break; }
         }
-        if (res == -1) {
-            pcol(14, "\nПартия сдана. Засчитано поражение.\n");
-            losses++;
-            break;
+        if (res == 2) {
+            /* после отката ход возвращается тому, чей ход был отменён */
+            turn = undo_who;
+            show();
+            continue;
         }
-        /* ваш промах - ход противника */
-        puts("Ход противника... Нажмите Enter, когда он выстрелит.");
-        while (getchar() != '\n');
-        if (opp_move()) {
-            pcol(12, "\nПоражение! Ваш флот потоплен.\n");
-            losses++;
-            break;
-        }
+        turn = !turn;   /* обычный ход - очередь переходит */
     }
-
-    show();
     show_score();
 }
 
 int main(void) {
-    SetConsoleOutputCP(1251); SetConsoleCP(1251);
+    char buf[64];
+    SetConsoleOutputCP(1251);   /* русский текст выводится корректно */
+    SetConsoleCP(1251);         /* и ввод букв А-К читается как CP1251 */
     srand((unsigned)time(NULL));
-
-    char buf[8];
+    rules();
     while (1) {
-        system("cls");
-        puts("========================================");
-        puts("           МОРСКОЙ БОЙ");
-        puts("========================================");
-        printf("  СЧЁТ: победы %d : поражения %d\n", wins, losses);
-        puts("----------------------------------------");
-        puts("  1 - Начать игру");
-        puts("  2 - Правила");
-        puts("  3 - Выход");
-        puts("========================================");
-        printf("Ваш выбор: ");
-
-        int t = 0;
-        if (!read_line(buf, sizeof buf) || !parse_int(buf, &t) || (t != 1 && t != 2 && t != 3)) {
-            puts("Ошибка ввода! Введите 1, 2 или 3.");
-            continue;
-        }
-
-        if (t == 1) {
-            game();   /* после партии возвращаемся в меню */
-        }
-        else if (t == 2) {
-            rules();
-        }
-        else {
-            show_score();
-            puts("Спасибо за игру!");
-            break;
-        }
+        printf("\n1 - новая партия, 2 - правила, q - выход: ");
+        if (!read_line(buf, sizeof buf)) break;
+        if (buf[0] == '1') game();
+        else if (buf[0] == '2') rules();
+        else if (tolower((unsigned char)buf[0]) == 'q' ||
+            (unsigned char)buf[0] == 0xE9 || (unsigned char)buf[0] == 0xC9) break;
     }
+    show_score();
     return 0;
 }
