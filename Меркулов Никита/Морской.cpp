@@ -5,9 +5,9 @@
 #include <time.h>
 
 #ifdef _WIN32
-    #define CLEAR_SCREEN() system("cls")
+#define CLEAR_SCREEN() system("cls")
 #else
-    #define CLEAR_SCREEN() printf("\033[H\033[J")
+#define CLEAR_SCREEN() printf("\033[H\033[J")
 #endif
 
 #define N 10
@@ -17,6 +17,9 @@
 char my_board[N][N];
 char enemy_board[N][N];
 int fleet[N] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 };
+
+const char COLS_UPPER[N] = { 'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'К' };
+const char COLS_LOWER[N] = { 'а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'к' };
 
 void clear_input(void) {
     int c;
@@ -28,17 +31,42 @@ void wait_enter(void) {
     clear_input();
 }
 
+int letter_to_x(char c) {
+    for (int i = 0; i < N; i++) {
+        if (c == COLS_UPPER[i] || c == COLS_LOWER[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int read_coords(int* x, int* y) {
+    char col_ch;
+    int row_num;
+    if (scanf(" %c%d", &col_ch, &row_num) != 2) {
+        return 0;
+    }
+    int parsed_x = letter_to_x(col_ch);
+    int parsed_y = row_num - 1;
+    if (parsed_x < 0 || parsed_x >= N || parsed_y < 0 || parsed_y >= N) {
+        return 0;
+    }
+    *x = parsed_x;
+    *y = parsed_y;
+    return 1;
+}
+
 int can_place(char b[N][N], int x, int y, int len, int dx, int dy) {
     if (x < 0 || y < 0 || (!dx && !dy) || x + dx * (len - 1) >= N || y + dy * (len - 1) >= N)
         return 0;
-
     for (int k = 0; k < len; k++) {
         int cx = x + dx * k;
         int cy = y + dy * k;
         for (int ny = cy - 1; ny <= cy + 1; ny++) {
             for (int nx = cx - 1; nx <= cx + 1; nx++) {
                 if (nx >= 0 && nx < N && ny >= 0 && ny < N) {
-                    if (b[ny][nx] != '~') return 0;
+                    if (b[ny][nx] != '~')
+                        return 0;
                 }
             }
         }
@@ -80,10 +108,14 @@ void random_place(char b[N][N]) {
         if (placed_all) break;
     }
 }
-
 void print_board(char b[N][N], int hide, const char* title) {
     printf("\n   === %s ===\n", title);
-    printf("   1 2 3 4 5 6 7 8 9 10\n");
+    printf("   ");
+    for (int i = 0; i < N; i++) {
+        printf("%c ", COLS_UPPER[i]);
+    }
+    printf("\n");
+
     for (int y = 0; y < N; y++) {
         printf("%2d ", y + 1);
         for (int x = 0; x < N; x++) {
@@ -108,15 +140,14 @@ int is_ship_sunk(char b[N][N], int x, int y, int vis[N][N]) {
     if (b[y][x] != 'X') return 1;
     vis[y][x] = 1;
     return is_ship_sunk(b, x + 1, y, vis) &&
-           is_ship_sunk(b, x - 1, y, vis) &&
-           is_ship_sunk(b, x, y + 1, vis) &&
-           is_ship_sunk(b, x, y - 1, vis);
+        is_ship_sunk(b, x - 1, y, vis) &&
+        is_ship_sunk(b, x, y + 1, vis) &&
+        is_ship_sunk(b, x, y - 1, vis);
 }
 
 void mark_sunk(char b[N][N], int x, int y) {
     if (x < 0 || x >= N || y < 0 || y >= N || b[y][x] != 'X') return;
     b[y][x] = '@';
-
     for (int ny = y - 1; ny <= y + 1; ny++) {
         for (int nx = x - 1; nx <= x + 1; nx++) {
             if (nx >= 0 && nx < N && ny >= 0 && ny < N) {
@@ -126,7 +157,6 @@ void mark_sunk(char b[N][N], int x, int y) {
             }
         }
     }
-
     mark_sunk(b, x + 1, y);
     mark_sunk(b, x - 1, y);
     mark_sunk(b, x, y + 1);
@@ -136,10 +166,10 @@ void mark_sunk(char b[N][N], int x, int y) {
 int count_ship_len(char b[N][N], int x, int y, int vis[N][N]) {
     if (x < 0 || x >= N || y < 0 || y >= N || vis[y][x] || b[y][x] != 'X') return 0;
     vis[y][x] = 1;
-    return 1 + count_ship_len(b, x + 1, y, vis)
-             + count_ship_len(b, x - 1, y, vis)
-             + count_ship_len(b, x, y + 1, vis)
-             + count_ship_len(b, x, y - 1, vis);
+    return 1 + count_ship_len(b, x + 1, y, vis) +
+        count_ship_len(b, x - 1, y, vis) +
+        count_ship_len(b, x, y + 1, vis) +
+        count_ship_len(b, x, y - 1, vis);
 }
 
 int has_unexplored_gap(char b[N][N], int x, int y) {
@@ -170,7 +200,8 @@ int shoot(char b[N][N], int x, int y, int* hits) {
             return 2;
         }
         return 1;
-    } else {
+    }
+    else {
         b[y][x] = '*';
         return 0;
     }
@@ -189,7 +220,8 @@ int shoot_human_enemy(char b[N][N], int x, int y, int* hits) {
     if (res == 1) {
         b[y][x] = '*';
         return 0;
-    } else if (res == 2) {
+    }
+    else if (res == 2) {
         b[y][x] = 'X';
         int vis[N][N] = { 0 };
         if (count_ship_len(b, x, y, vis) >= 4) {
@@ -200,7 +232,8 @@ int shoot_human_enemy(char b[N][N], int x, int y, int* hits) {
         }
         (*hits)++;
         return 1;
-    } else {
+    }
+    else {
         if (has_unexplored_gap(b, x, y)) {
             printf("[!] Между ранеными палубами есть нераскрытая клетка — статус изменен на «Ранил».\n");
             b[y][x] = 'X';
@@ -217,7 +250,6 @@ int shoot_human_enemy(char b[N][N], int x, int y, int* hits) {
 void bot_choose_target(char b[N][N], int* out_x, int* out_y) {
     int dx_arr[DIRS] = { 1, -1, 0, 0 };
     int dy_arr[DIRS] = { 0, 0, 1, -1 };
-
     for (int y = 0; y < N; y++) {
         for (int x = 0; x < N; x++) {
             if (b[y][x] == 'X') {
@@ -241,7 +273,6 @@ void bot_choose_target(char b[N][N], int* out_x, int* out_y) {
             }
         }
     }
-
     for (int y = 0; y < N; y++) {
         for (int x = 0; x < N; x++) {
             if (b[y][x] == 'X') {
@@ -257,7 +288,6 @@ void bot_choose_target(char b[N][N], int* out_x, int* out_y) {
             }
         }
     }
-
     do {
         *out_x = rand() % N;
         *out_y = rand() % N;
@@ -293,7 +323,8 @@ int main(void) {
 
     if (choice == 1) {
         random_place(my_board);
-    } else {
+    }
+    else {
         int x, y, d;
         char error_msg[BUF_LEN] = "";
         for (int i = 0; i < N; ) {
@@ -303,26 +334,25 @@ int main(void) {
                 printf("\n[!] %s\n", error_msg);
                 *error_msg = '\0';
             }
-
             if (fleet[i] == 1) {
-                printf("\nКорабль 1-палубный. Введите координаты (X Y): ");
-                if (scanf("%d %d", &x, &y) != 2) {
+                printf("\nКорабль 1-палубный. Введите координаты (например, А1): ");
+                if (!read_coords(&x, &y)) {
                     clear_input();
-                    snprintf(error_msg, sizeof(error_msg), "Некорректный ввод! Введите два числа через пробел.");
+                    snprintf(error_msg, sizeof(error_msg), "Некорректный ввод! Укажите букву (А-К) и число (1-10).");
                     continue;
                 }
                 d = 1;
-            } else {
-                printf("\nКорабль %d-палубный. Введите X Y и направление (1-гор / 2-верт): ", fleet[i]);
-                if (scanf("%d %d %d", &x, &y, &d) != 3) {
+            }
+            else {
+                printf("\nКорабль %d-палубный. Введите координаты и направление (1-гор / 2-верт, например, А1 1): ", fleet[i]);
+                if (!read_coords(&x, &y) || scanf("%d", &d) != 1) {
                     clear_input();
-                    snprintf(error_msg, sizeof(error_msg), "Некорректный ввод! Введите три числа через пробел.");
+                    snprintf(error_msg, sizeof(error_msg), "Некорректный ввод! Пример: А1 1 (буква, число и направление).");
                     continue;
                 }
             }
             clear_input();
 
-            x--; y--;
             int dx = (d == 1), dy = (d == 2);
             if (!dx && !dy) {
                 snprintf(error_msg, sizeof(error_msg), "Направление должно быть 1 (горизонтально) или 2 (вертикально)!");
@@ -331,7 +361,8 @@ int main(void) {
             if (can_place(my_board, x, y, fleet[i], dx, dy)) {
                 place_ship(my_board, x, y, fleet[i], dx, dy);
                 i++;
-            } else {
+            }
+            else {
                 snprintf(error_msg, sizeof(error_msg), "Нельзя поставить корабль здесь (выход за край или касание другого корабля)!");
             }
         }
@@ -361,81 +392,76 @@ int main(void) {
 
         if (turn == 1) {
             int x, y;
-            printf("\nВАШ ХОД. Введите координаты выстрела (X Y): ");
-            if (scanf("%d %d", &x, &y) != 2) {
+            printf("\nВАШ ХОД. Введите координаты выстрела (например, Б4): ");
+            if (!read_coords(&x, &y)) {
                 clear_input();
-                snprintf(status_msg, sizeof(status_msg), "Ошибка ввода! Введите два числа (X и Y) от 1 до 10.");
+                snprintf(status_msg, sizeof(status_msg), "Ошибка ввода! Введите букву от А до К и число от 1 до 10.");
                 continue;
             }
             clear_input();
 
-            x--; y--;
-            if (x < 0 || x >= N || y < 0 || y >= N) {
-                snprintf(status_msg, sizeof(status_msg), "Координаты должны быть от 1 до 10!");
-                continue;
-            }
-
-            int res = (mode == 1) ? shoot(enemy_board, x, y, &my_hits)
-                                  : shoot_human_enemy(enemy_board, x, y, &my_hits);
-
+            int res = (mode == 1) ? shoot(enemy_board, x, y, &my_hits) : shoot_human_enemy(enemy_board, x, y, &my_hits);
             if (res == -1) {
-                snprintf(status_msg, sizeof(status_msg), "Вы уже стреляли в эту клетку!");
+                snprintf(status_msg, sizeof(status_msg), "Вы уже стреляли в клетку %c%d!", COLS_UPPER[x], y + 1);
                 continue;
-            } else if (res == 0) {
-                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в (%d, %d) — МИМО!", x + 1, y + 1);
-                turn = 0;
-            } else if (res == 1) {
-                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в (%d, %d) — РАНИЛ! Стреляйте еще.", x + 1, y + 1);
-            } else if (res == 2) {
-                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в (%d, %d) — УБИЛ! Стреляйте еще.", x + 1, y + 1);
             }
-        } else {
+            else if (res == 0) {
+                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в %c%d — МИМО!", COLS_UPPER[x], y + 1);
+                turn = 0;
+            }
+            else if (res == 1) {
+                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в %c%d — РАНИЛ! Стреляйте еще.", COLS_UPPER[x], y + 1);
+            }
+            else if (res == 2) {
+                snprintf(status_msg, sizeof(status_msg), "Вы выстрелили в %c%d — УБИЛ! Стреляйте еще.", COLS_UPPER[x], y + 1);
+            }
+        }
+        else {
             if (mode == 1) {
                 int x, y;
                 bot_choose_target(my_board, &x, &y);
                 int res = shoot(my_board, x, y, &enemy_hits);
-
                 if (res == 0) {
-                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в (%d, %d) — МИМО! Теперь ваш ход.", x + 1, y + 1);
+                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в %c%d — МИМО! Теперь ваш ход.", COLS_UPPER[x], y + 1);
                     turn = 1;
-                } else if (res == 1) {
-                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в (%d, %d) — РАНИЛ ваш корабль!", x + 1, y + 1);
+                }
+                else if (res == 1) {
+                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в %c%d — РАНИЛ ваш корабль!", COLS_UPPER[x], y + 1);
                     show_game(1);
                     printf("\n>> %s\n", status_msg);
                     wait_enter();
-                } else if (res == 2) {
-                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в (%d, %d) — УБИЛ ваш корабль!", x + 1, y + 1);
+                }
+                else if (res == 2) {
+                    snprintf(status_msg, sizeof(status_msg), "Бот выстрелил в %c%d — УБИЛ ваш корабль!", COLS_UPPER[x], y + 1);
                     show_game(1);
                     printf("\n>> %s\n", status_msg);
                     if (enemy_hits < 20) wait_enter();
                 }
-            } else {
+            }
+            else {
                 int x, y;
-                printf("\nХОД СОПЕРНИКА. Куда он выстрелил? (X Y): ");
-                if (scanf("%d %d", &x, &y) != 2) {
+                printf("\nХОД СОПЕРНИКА. Куда он выстрелил? (например, В5): ");
+                if (!read_coords(&x, &y)) {
                     clear_input();
-                    snprintf(status_msg, sizeof(status_msg), "Ошибка ввода! Введите два числа (X и Y) от 1 до 10.");
+                    snprintf(status_msg, sizeof(status_msg), "Ошибка ввода! Введите букву от А до К и число от 1 до 10.");
                     continue;
                 }
                 clear_input();
 
-                x--; y--;
-                if (x < 0 || x >= N || y < 0 || y >= N) {
-                    snprintf(status_msg, sizeof(status_msg), "Координаты должны быть от 1 до 10!");
-                    continue;
-                }
-
                 int res = shoot(my_board, x, y, &enemy_hits);
                 if (res == -1) {
-                    snprintf(status_msg, sizeof(status_msg), "Соперник уже стрелял в эту клетку!");
+                    snprintf(status_msg, sizeof(status_msg), "Соперник уже стрелял в клетку %c%d!", COLS_UPPER[x], y + 1);
                     continue;
-                } else if (res == 0) {
-                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в (%d, %d) — МИМО! Ваш ход.", x + 1, y + 1);
+                }
+                else if (res == 0) {
+                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в %c%d — МИМО! Ваш ход.", COLS_UPPER[x], y + 1);
                     turn = 1;
-                } else if (res == 1) {
-                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в (%d, %d) — РАНИЛ! Его следующий выстрел.", x + 1, y + 1);
-                } else if (res == 2) {
-                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в (%d, %d) — УБИЛ! Его следующий выстрел.", x + 1, y + 1);
+                }
+                else if (res == 1) {
+                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в %c%d — РАНИЛ! Его следующий выстрел.", COLS_UPPER[x], y + 1);
+                }
+                else if (res == 2) {
+                    snprintf(status_msg, sizeof(status_msg), "Соперник выстрелил в %c%d — УБИЛ! Его следующий выстрел.", COLS_UPPER[x], y + 1);
                 }
             }
         }
@@ -444,9 +470,9 @@ int main(void) {
     show_game(0);
     if (my_hits == 20) {
         printf("\n=== ПОЗДРАВЛЯЕМ! ВЫ ПОБЕДИЛИ! ===\n");
-    } else {
+    }
+    else {
         printf("\n=== ВЫ ПРОИГРАЛИ. ВСЕ ВАШИ КОРАБЛИ ПОТОПЛЕНЫ. ===\n");
     }
-
     return 0;
 }
