@@ -112,6 +112,7 @@ void printGlyph(char c) {
      0 — обычный выстрел (заполнены colCh и y)
      1 — команда "С" (сдаться)
      2 — команда "Н" (начать заново)
+     3 — команда Enter или "О" (соперник играет сам, компьютер)
     -1 — ошибка ввода */
 int readMove(char* colCh, int* y) {
     char buf[64];
@@ -141,12 +142,13 @@ int readMove(char* colCh, int* y) {
         p[--len] = '\0';
     }
 
-    if (len == 0) return -1;
+    if (len == 0) return 3; /* пустая строка (Enter) — соперник играет сам */
 
-    /* Команды: одна буква — С/S или Н/N */
+    /* Команды: одна буква — С/S, Н/N, О/O */
     if (len == 1) {
         if (p[0] == 'С' || p[0] == 'с' || p[0] == 'S' || p[0] == 's') return 1;
         if (p[0] == 'Н' || p[0] == 'н' || p[0] == 'N' || p[0] == 'n') return 2;
+        if (p[0] == 'О' || p[0] == 'о' || p[0] == 'O' || p[0] == 'o') return 3;
     }
 
     /* Обычный ход: буква + число */
@@ -349,6 +351,62 @@ void placeShipRandom(void) {
     setMsg("Ваши корабли расставлены автоматически!");
 }
 
+/* --- Компьютер-соперник: выбор клетки выстрела ---
+   Сначала добивает раненые корабли (стреляет рядом с попаданием,
+   корабль которого ещё не убит), потом бьёт по шахматной сетке.
+   Возвращает 1 и координаты (outX — 0..9, outY — 1..10),
+   0 — если нестрелянных клеток не осталось. */
+int aiChooseShot(int* outX, int* outY) {
+    static const int dx[4] = { 1, -1, 0, 0 };
+    static const int dy[4] = { 0, 0, 1, -1 };
+
+    /* 1. Добиваем раненый, но ещё не убитый корабль */
+    for (int i = 0; i < FIELD_SIZE; i++) {
+        for (int j = 0; j < FIELD_SIZE; j++) {
+            if (field[i][j] != 'X') continue;
+            if (isSunk(shipId[i][j])) continue; /* этот корабль уже убит */
+
+            for (int d = 0; d < 4; d++) {
+                int nx = j + dx[d];
+                int ny = i + dy[d];
+                if (nx < 0 || nx >= FIELD_SIZE || ny < 0 || ny >= FIELD_SIZE) continue;
+                char v = field[ny][nx];
+                if (v == 'X' || v == 'K' || v == 'o') continue; /* сюда уже стреляли */
+                *outX = nx;
+                *outY = ny + 1;
+                return 1;
+            }
+        }
+    }
+
+    /* 2. Случайный выстрел: сначала «шахматная» сетка — так корабли
+          находятся заметно быстрее */
+    int allX[FIELD_SIZE * FIELD_SIZE], allY[FIELD_SIZE * FIELD_SIZE], nAll = 0;
+    int parX[FIELD_SIZE * FIELD_SIZE], parY[FIELD_SIZE * FIELD_SIZE], nPar = 0;
+
+    for (int i = 0; i < FIELD_SIZE; i++)
+        for (int j = 0; j < FIELD_SIZE; j++) {
+            char v = field[i][j];
+            if (v == 'X' || v == 'K' || v == 'o') continue;
+            allX[nAll] = j; allY[nAll] = i + 1; nAll++;
+            if ((i + j) % 2 == 0) { parX[nPar] = j; parY[nPar] = i + 1; nPar++; }
+        }
+
+    if (nAll == 0) return 0;
+
+    if (nPar > 0) {
+        int k = rand() % nPar;
+        *outX = parX[k];
+        *outY = parY[k];
+    }
+    else {
+        int k = rand() % nAll;
+        *outX = allX[k];
+        *outY = allY[k];
+    }
+    return 1;
+}
+
 /* --- Логика боя: мои корабли под обстрелом --- */
 
 int isSunk(char id) {
@@ -367,7 +425,8 @@ void markShipAsSunk(char id) {
                 field[i][j] = 'K';
 }
 
-/* Ход соперника: он называет клетку, мы сообщаем результат.
+/* Ход соперника: либо вы вводите его выстрел вручную, либо
+   нажимаете Enter/О — и соперник (компьютер) стреляет сам.
    Возвращает ЧЕЙ ХОД СЛЕДУЮЩИЙ (как и myTurn):
      1 — ход переходит вам (соперник промахнулся)
      0 — соперник попал/убил и ходит снова */
@@ -377,27 +436,41 @@ int opponentTurn(void) {
 
     while (1) {
         showBoth();
-        printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7).\n"
+        printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7)\n"
+            "или Enter / О — соперник играет сам (компьютер).\n"
             "С — сдаться, Н — начать заново: ");
+        fflush(stdout);
 
         int res = readMove(&colCh, &y);
 
         if (res == 1) { g_action = 1; return 0; }
         if (res == 2) { g_action = 2; return 0; }
         if (res == -1) {
-            setMsg("Ошибка: нужна буква и число (или команды С, Н)!");
+            setMsg("Ошибка: нужна буква и число (или команды С, Н, О)!");
             continue;
         }
 
-        x = letterToCol(colCh);
-        if (x < 0 || x >= FIELD_SIZE || y < 1 || y > FIELD_SIZE) {
-            setMsg("Мимо поля! Столбец А-К, строка 1-%d.", FIELD_SIZE);
-            continue;
+        if (res == 3) {
+            /* Компьютер сам выбирает клетку */
+            if (!aiChooseShot(&x, &y)) {
+                setMsg("У соперника не осталось клеток для выстрела!");
+                continue;
+            }
+            setMsg("Соперник (компьютер) стреляет в %c%d...", 'А' + x, y);
+        }
+        else {
+            /* Обычный ввод: буква + число */
+            x = letterToCol(colCh);
+            if (x < 0 || x >= FIELD_SIZE || y < 1 || y > FIELD_SIZE) {
+                setMsg("Мимо поля! Столбец А-К, строка 1-%d.", FIELD_SIZE);
+                continue;
+            }
         }
 
         int cx = x, cy = y - 1;
 
         if (field[cy][cx] == 'X' || field[cy][cx] == 'K' || field[cy][cx] == 'o') {
+            /* Компьютер сюда не попадёт — только при ручном вводе */
             setMsg("Сюда уже стреляли! Пусть назовёт другую клетку.");
             continue;
         }
@@ -409,17 +482,17 @@ int opponentTurn(void) {
 
             if (isSunk(id)) {
                 markShipAsSunk(id);
-                setMsg("УБИЛ! Соперник потопил ваш корабль и ходит снова.");
+                setMsg("Соперник стрелял в %c%d: УБИЛ! Ходит снова.", 'А' + cx, cy + 1);
                 return 0; /* соперник ходит снова */
             }
             else {
-                setMsg("ПОПАЛ! Соперник попал и ходит снова.");
+                setMsg("Соперник стрелял в %c%d: ПОПАЛ! Ходит снова.", 'А' + cx, cy + 1);
                 return 0; /* соперник ходит снова */
             }
         }
         else {
             field[cy][cx] = 'o';
-            setMsg("МИМО! Ход переходит вам.");
+            setMsg("Соперник стрелял в %c%d: МИМО! Ход переходит вам.", 'А' + cx, cy + 1);
             return 1; /* теперь ваш ход */
         }
     }
@@ -437,12 +510,13 @@ int myTurn(void) {
         showBoth();
         printf("\nВАШ ход. Введите клетку выстрела (например Б 7).\n"
             "С — сдаться, Н — начать заново: ");
+        fflush(stdout);
 
         int res = readMove(&colCh, &y);
 
         if (res == 1) { g_action = 1; return 0; }
         if (res == 2) { g_action = 2; return 0; }
-        if (res == -1) {
+        if (res == -1 || res == 3) {
             setMsg("Ошибка: нужна буква и число (или команды С, Н)!");
             continue;
         }
@@ -514,7 +588,7 @@ int main(void) {
         int whoFirst = askNumber(1, 2,
             "Кто ходит первым?\n"
             "  1 — вы\n"
-            "  2 — соперник\n"
+            "  2 — соперник (компьютер)\n"
             "Ваш выбор: ");
 
         /* --- Расстановка ваших кораблей --- */
@@ -530,9 +604,9 @@ int main(void) {
 
         while (myAliveCount > 0 && mySunkCount < MAX_SHIPS && g_action == 0) {
             if (turn)
-                turn = myTurn();        /* 1 — снова мой ход, 0 — ход соперника */
+                turn = myTurn();       /* 1 — снова ваш ход, 0 — ход соперника */
             else
-                turn = opponentTurn();  /* 1 — снова ход соперника... нет: 0 — соперник, 1 — мой */
+                turn = opponentTurn(); /* 0 — соперник снова, 1 — теперь ваш ход */
         }
 
         /* Итог партии */
