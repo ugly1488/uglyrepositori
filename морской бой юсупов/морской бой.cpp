@@ -6,22 +6,24 @@
 #include <stdarg.h>
 #include <time.h>
 
-/* --- Константы --- */
-const int FIELD_SIZE = 10;
-const int MAX_SHIPS = 10;
-const int TOTAL_HP = 20;       // 4+3+3+2+2+2+1+1+1+1
-const int MSG_BUF_SIZE = 256;
-const int MAX_ATTEMPTS = 1000; // Защита от зависания при расстановке
+/* --- Константы ---
+   В C файле "const int" нельзя использовать как размер массива
+   (MSVC: expected constant expression), поэтому #define */
+#define FIELD_SIZE   10
+#define MAX_SHIPS    10
+#define TOTAL_HP     20        /* 4+3+3+2+2+2+1+1+1+1 */
+#define MSG_BUF_SIZE 256
+#define MAX_ATTEMPTS 1000      /* защита от зависания при СЛУЧАЙНОЙ расстановке */
 
 /* --- Поля --- */
-char field[FIELD_SIZE][FIELD_SIZE];     // Мои корабли и мои попадания от соперника
-char shipId[FIELD_SIZE][FIELD_SIZE];    // ID моих кораблей ('0'..'9')
-char shotField[FIELD_SIZE][FIELD_SIZE]; // Мои выстрелы ('.' — нет, 'o' — мимо, 'X' — попал, 'K' — убил)
+char field[FIELD_SIZE][FIELD_SIZE];     /* мои корабли и мои попадания от соперника */
+char shipId[FIELD_SIZE][FIELD_SIZE];    /* ID моих кораблей ('0'..'9') */
+char shotField[FIELD_SIZE][FIELD_SIZE]; /* мои выстрелы ('.' нет, 'o' мимо, 'X' попал, 'K' убил) */
 
 char statusMsg[MSG_BUF_SIZE] = "Начало игры. Расставьте корабли.";
 
-int myAliveCount = TOTAL_HP; // Сколько моих клеток ещё живы
-int mySunkCount = 0;         // Сколько кораблей соперника я потопил (со слов соперника)
+int myAliveCount = TOTAL_HP; /* сколько моих клеток ещё живы */
+int mySunkCount = 0;         /* сколько кораблей соперника потоплено (со слов соперника) */
 
 /* Действие вне хода: 0 — нет, 1 — сдаться, 2 — начать заново */
 int g_action = 0;
@@ -48,8 +50,9 @@ void clearInput(void) {
 
 /* Спрашивает число в диапазоне [min..max] */
 int askNumber(int min, int max, const char* prompt) {
-    int value;
+    int value = 0;
     while (1) {
+        fflush(stdout);
         printf("%s", prompt);
         if (scanf_s("%d", &value) != 1) {
             clearInput();
@@ -64,7 +67,7 @@ int askNumber(int min, int max, const char* prompt) {
 
 /* Переводит букву столбца (латиница A-J или русские А-К) в индекс 0..9 */
 int letterToCol(char c) {
-    static const char lat[] = "ABCDEFGHIJ";
+    static const char lat[]   = "ABCDEFGHIJ";
     static const char rusUp[] = "АБВГДЕЖЗИК";
     static const char rusLo[] = "абвгдежзик";
 
@@ -87,14 +90,14 @@ void printGlyph(char c) {
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
     wchar_t wch;
     WORD attr = 7;
-    DWORD written;
+    DWORD written = 0;
 
     switch (c) {
-    case '.': wch = L'\x2665'; attr = 8; break;   // ♥ тёмно-серый (вода)
-    case 's': wch = L'\x25A0'; attr = 15; break;  // ■ ярко-белый (целый корабль)
-    case 'X': wch = L'\x2716'; attr = 12; break;  // ✖ ярко-красный (попал/ранил)
-    case 'K': wch = L'\x2620'; attr = 4; break;   // ☠ бордовый (убит)
-    case 'o': wch = L'\x00B7'; attr = 8; break;   // · тёмно-серый (промах)
+    case '.': wch = L'\x2665'; attr = 8; break;   /* ♥ тёмно-серый (вода) */
+    case 's': wch = L'\x25A0'; attr = 15; break;  /* ■ ярко-белый (целый корабль) */
+    case 'X': wch = L'\x2716'; attr = 12; break;  /* ✖ ярко-красный (попал/ранил) */
+    case 'K': wch = L'\x2620'; attr = 4; break;   /* ☠ бордовый (убит) */
+    case 'o': wch = L'\x00B7'; attr = 8; break;   /* · тёмно-серый (промах) */
     default:  wch = (wchar_t)(unsigned char)c; attr = 7; break;
     }
 
@@ -118,12 +121,23 @@ int readMove(char* colCh, int* y) {
         exit(0);
     }
 
+    /* Если строка не влезла в буфер — дочищаем stdin,
+       чтобы хвост не считался командой на следующем ходу */
+    if (strchr(buf, '\n') == NULL) {
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) { }
+        if (c == EOF) {
+            fprintf(stderr, "\nВвод завершён. Выход из игры.\n");
+            exit(0);
+        }
+    }
+
     /* Убираем пробелы в начале и хвостовые символы */
     char* p = buf;
     while (*p == ' ' || *p == '\t') p++;
     size_t len = strlen(p);
     while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' ||
-                       p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        p[len - 1] == ' ' || p[len - 1] == '\t')) {
         p[--len] = '\0';
     }
 
@@ -231,16 +245,9 @@ void placeShip(void) {
     for (int s = 0; s < MAX_SHIPS; s++) {
         show();
         char colCh = 0;
-        int x, y, dir;
-        int attempts = 0;
+        int x = 0, y = 0, dir = 0;
 
         while (1) {
-            if (++attempts > MAX_ATTEMPTS) {
-                setMsg("Не удалось разместить корабль. Перезапустите игру.");
-                show();
-                exit(1);
-            }
-
             printf("\nКораблик размером %d. Введите столбец (А-К) и строку (1-10): ", ships[s]);
 
             if (scanf_s(" %c %d", &colCh, 1, &y) != 2) {
@@ -361,15 +368,17 @@ void markShipAsSunk(char id) {
 }
 
 /* Ход соперника: он называет клетку, мы сообщаем результат.
-   Возвращает 1, если соперник попал и ходит снова, 0 — если промах. */
+   Возвращает ЧЕЙ ХОД СЛЕДУЮЩИЙ (как и myTurn):
+     1 — ход переходит вам (соперник промахнулся)
+     0 — соперник попал/убил и ходит снова */
 int opponentTurn(void) {
     char colCh = 0;
-    int x, y;
+    int x = 0, y = 0;
 
     while (1) {
         showBoth();
         printf("\nХод СОПЕРНИКА. Введите клетку его выстрела (например Б 7).\n"
-               "С — сдаться, Н — начать заново: ");
+            "С — сдаться, Н — начать заново: ");
 
         int res = readMove(&colCh, &y);
 
@@ -401,30 +410,33 @@ int opponentTurn(void) {
             if (isSunk(id)) {
                 markShipAsSunk(id);
                 setMsg("УБИЛ! Соперник потопил ваш корабль и ходит снова.");
-                return 1;
+                return 0; /* соперник ходит снова */
             }
             else {
                 setMsg("ПОПАЛ! Соперник попал и ходит снова.");
-                return 1;
+                return 0; /* соперник ходит снова */
             }
         }
         else {
             field[cy][cx] = 'o';
             setMsg("МИМО! Ход переходит вам.");
-            return 0;
+            return 1; /* теперь ваш ход */
         }
     }
 }
 
-/* --- Мой ход: стреляю по чужому полю, результат сообщаю сам --- */
+/* --- Мой ход: стреляю по чужому полю, результат сообщаю сам ---
+   Возвращает ЧЕЙ ХОД СЛЕДУЮЩИЙ:
+     1 — вы попали/убили и ходите снова
+     0 — промах, ход переходит сопернику */
 int myTurn(void) {
     char colCh = 0;
-    int x, y;
+    int x = 0, y = 0;
 
     while (1) {
         showBoth();
         printf("\nВАШ ход. Введите клетку выстрела (например Б 7).\n"
-               "С — сдаться, Н — начать заново: ");
+            "С — сдаться, Н — начать заново: ");
 
         int res = readMove(&colCh, &y);
 
@@ -476,7 +488,8 @@ int myTurn(void) {
 
 /* --- Главная функция --- */
 int main(void) {
-    /* Корректный вывод кириллицы в консоль Windows */
+    /* Корректный вывод кириллицы в консоль Windows.
+       Исходник должен быть сохранён в кодировке Windows-1251 (ANSI). */
     SetConsoleOutputCP(1251);
     SetConsoleCP(1251);
 
@@ -517,9 +530,9 @@ int main(void) {
 
         while (myAliveCount > 0 && mySunkCount < MAX_SHIPS && g_action == 0) {
             if (turn)
-                turn = myTurn();
+                turn = myTurn();        /* 1 — снова мой ход, 0 — ход соперника */
             else
-                turn = opponentTurn();
+                turn = opponentTurn();  /* 1 — снова ход соперника... нет: 0 — соперник, 1 — мой */
         }
 
         /* Итог партии */
