@@ -7,13 +7,37 @@
 #include <time.h>
 
 /* --- Константы ---
-   В C файле "const int" нельзя использовать как размер массива
-   (MSVC: expected constant expression), поэтому #define */
-#define FIELD_SIZE   10
-#define MAX_SHIPS    10
-#define TOTAL_HP     20        /* 4+3+3+2+2+2+1+1+1+1 */
-#define MSG_BUF_SIZE 256
-#define MAX_ATTEMPTS 1000      /* защита от зависания при СЛУЧАЙНОЙ расстановке */
+   В C "const int" нельзя использовать как размер массива
+   (MSVC: expected constant expression). Значения enum —
+   настоящие константы времени компиляции, поэтому они работают
+   и в размерах массивов, и в case. */
+enum {
+    FIELD_SIZE   = 10,
+    MAX_SHIPS    = 10,
+    TOTAL_HP     = 20,        /* 4+3+3+2+2+2+1+1+1+1 */
+    MSG_BUF_SIZE = 256,
+    MAX_ATTEMPTS = 1000,      /* защита от зависания при СЛУЧАЙНОЙ расстановке */
+    NUM_DIRS     = 4          /* направлений добивания вокруг раненой клетки */
+};
+
+/* --- Прототипы, чтобы функции можно было вызывать до их определения --- */
+void setMsg(const char* fmt, ...);
+void clearInput(void);
+int  askNumber(int min, int max, const char* prompt);
+int  letterToCol(char c);
+void printGlyph(char c);
+int  readMove(char* colCh, int* y);
+void matrx(void);
+void showBoth(void);
+void show(void);
+int  canPlace(int x, int y, int dir, int size);
+void placeShip(void);
+void placeShipRandom(void);
+int  isSunk(char id);
+void markShipAsSunk(char id);
+int  aiChooseShot(int* outX, int* outY);
+int  opponentTurn(void);
+int  myTurn(void);
 
 /* --- Поля --- */
 char field[FIELD_SIZE][FIELD_SIZE];     /* мои корабли и мои попадания от соперника */
@@ -357,8 +381,8 @@ void placeShipRandom(void) {
    Возвращает 1 и координаты (outX — 0..9, outY — 1..10),
    0 — если нестрелянных клеток не осталось. */
 int aiChooseShot(int* outX, int* outY) {
-    static const int dx[4] = { 1, -1, 0, 0 };
-    static const int dy[4] = { 0, 0, 1, -1 };
+    static const int dx[NUM_DIRS] = { 1, -1, 0, 0 };
+    static const int dy[NUM_DIRS] = { 0, 0, 1, -1 };
 
     /* 1. Добиваем раненый, но ещё не убитый корабль */
     for (int i = 0; i < FIELD_SIZE; i++) {
@@ -366,7 +390,7 @@ int aiChooseShot(int* outX, int* outY) {
             if (field[i][j] != 'X') continue;
             if (isSunk(shipId[i][j])) continue; /* этот корабль уже убит */
 
-            for (int d = 0; d < 4; d++) {
+            for (int d = 0; d < NUM_DIRS; d++) {
                 int nx = j + dx[d];
                 int ny = i + dy[d];
                 if (nx < 0 || nx >= FIELD_SIZE || ny < 0 || ny >= FIELD_SIZE) continue;
@@ -600,7 +624,10 @@ int main(void) {
         setMsg("Игра началась! %s ходит первым. Корабли соперника уже расставлены.",
             (whoFirst == 1) ? "Вы" : "Соперник");
 
-        int turn = whoFirst; /* 1 = ваш ход, 0 = ход соперника */
+        /* FIX: раньше было int turn = whoFirst; при whoFirst == 2 в turn
+           попадало 2, а любое ненулевое значение — истина, поэтому
+           первым всегда ходил игрок. Теперь строго 1 или 0. */
+        int turn = (whoFirst == 1) ? 1 : 0;
 
         while (myAliveCount > 0 && mySunkCount < MAX_SHIPS && g_action == 0) {
             if (turn)
