@@ -7,18 +7,15 @@
 #include <time.h>
 
 /* --- Константы ---
-   В C "const int" нельзя использовать как размер массива
-   (MSVC: expected constant expression). Значения enum —
-   настоящие константы времени компиляции, поэтому они работают
-   и в размерах массивов, и в case. */
-enum {
-    FIELD_SIZE   = 10,
-    MAX_SHIPS    = 10,
-    TOTAL_HP     = 20,        /* 4+3+3+2+2+2+1+1+1+1 */
-    MSG_BUF_SIZE = 256,
-    MAX_ATTEMPTS = 1000,      /* защита от зависания при СЛУЧАЙНОЙ расстановке */
-    NUM_DIRS     = 4          /* направлений добивания вокруг раненой клетки */
-};
+   В C "const int" — не константа времени компиляции, поэтому
+   в размерах массивов ниже стоят числовые литералы. Если поменяете
+   константу — не забудьте поменять и соответствующий литерал. */
+const int FIELD_SIZE   = 10;
+const int MAX_SHIPS    = 10;
+const int TOTAL_HP     = 20;        /* 4+3+3+2+2+2+1+1+1+1 */
+const int MSG_BUF_SIZE = 256;
+const int MAX_ATTEMPTS = 1000;      /* защита от зависания при СЛУЧАЙНОЙ расстановке */
+const int NUM_DIRS     = 4;         /* направлений добивания вокруг раненой клетки */
 
 /* --- Прототипы, чтобы функции можно было вызывать до их определения --- */
 void setMsg(const char* fmt, ...);
@@ -39,15 +36,17 @@ int  aiChooseShot(int* outX, int* outY);
 int  opponentTurn(void);
 int  myTurn(void);
 
-/* --- Поля --- */
-char field[FIELD_SIZE][FIELD_SIZE];     /* мои корабли и мои попадания от соперника */
-char shipId[FIELD_SIZE][FIELD_SIZE];    /* ID моих кораблей ('0'..'9') */
-char shotField[FIELD_SIZE][FIELD_SIZE]; /* мои выстрелы ('.' нет, 'o' мимо, 'X' попал, 'K' убил) */
+/* --- Поля ---
+   Размеры массивов — числовые литералы, потому что MSVC в режиме C
+   не принимает const int в объявлении размера (expected constant expression). */
+char field[10][10];     /* мои корабли и мои попадания от соперника (FIELD_SIZE) */
+char shipId[10][10];    /* ID моих кораблей ('0'..'9') (FIELD_SIZE) */
+char shotField[10][10]; /* мои выстрелы ('.' нет, 'o' мимо, 'X' попал, 'K' убил) (FIELD_SIZE) */
 
-char statusMsg[MSG_BUF_SIZE] = "Начало игры. Расставьте корабли.";
+char statusMsg[256] = "Начало игры. Расставьте корабли."; /* MSG_BUF_SIZE */
 
-int myAliveCount = TOTAL_HP; /* сколько моих клеток ещё живы */
-int mySunkCount = 0;         /* сколько кораблей соперника потоплено (со слов соперника) */
+int myAliveCount = 20; /* TOTAL_HP: сколько моих клеток ещё живы */
+int mySunkCount = 0;   /* сколько кораблей соперника потоплено (со слов соперника) */
 
 /* Действие вне хода: 0 — нет, 1 — сдаться, 2 — начать заново */
 int g_action = 0;
@@ -266,7 +265,7 @@ int canPlace(int x, int y, int dir, int size) {
 
 /* Ручная расстановка моих кораблей */
 void placeShip(void) {
-    const int ships[MAX_SHIPS] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 };
+    const int ships[10] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 }; /* MAX_SHIPS */
 
     for (int s = 0; s < MAX_SHIPS; s++) {
         show();
@@ -337,7 +336,7 @@ void placeShip(void) {
 
 /* Случайная расстановка моих кораблей */
 void placeShipRandom(void) {
-    const int ships[MAX_SHIPS] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 };
+    const int ships[10] = { 4, 3, 3, 2, 2, 2, 1, 1, 1, 1 }; /* MAX_SHIPS */
 
     for (int s = 0; s < MAX_SHIPS; s++) {
         int attempts = 0;
@@ -381,8 +380,8 @@ void placeShipRandom(void) {
    Возвращает 1 и координаты (outX — 0..9, outY — 1..10),
    0 — если нестрелянных клеток не осталось. */
 int aiChooseShot(int* outX, int* outY) {
-    static const int dx[NUM_DIRS] = { 1, -1, 0, 0 };
-    static const int dy[NUM_DIRS] = { 0, 0, 1, -1 };
+    static const int dx[4] = { 1, -1, 0, 0 }; /* NUM_DIRS */
+    static const int dy[4] = { 0, 0, 1, -1 }; /* NUM_DIRS */
 
     /* 1. Добиваем раненый, но ещё не убитый корабль */
     for (int i = 0; i < FIELD_SIZE; i++) {
@@ -405,8 +404,8 @@ int aiChooseShot(int* outX, int* outY) {
 
     /* 2. Случайный выстрел: сначала «шахматная» сетка — так корабли
           находятся заметно быстрее */
-    int allX[FIELD_SIZE * FIELD_SIZE], allY[FIELD_SIZE * FIELD_SIZE], nAll = 0;
-    int parX[FIELD_SIZE * FIELD_SIZE], parY[FIELD_SIZE * FIELD_SIZE], nPar = 0;
+    int allX[100], allY[100], nAll = 0; /* FIELD_SIZE * FIELD_SIZE */
+    int parX[100], parY[100], nPar = 0; /* FIELD_SIZE * FIELD_SIZE */
 
     for (int i = 0; i < FIELD_SIZE; i++)
         for (int j = 0; j < FIELD_SIZE; j++) {
@@ -624,9 +623,8 @@ int main(void) {
         setMsg("Игра началась! %s ходит первым. Корабли соперника уже расставлены.",
             (whoFirst == 1) ? "Вы" : "Соперник");
 
-        /* FIX: раньше было int turn = whoFirst; при whoFirst == 2 в turn
-           попадало 2, а любое ненулевое значение — истина, поэтому
-           первым всегда ходил игрок. Теперь строго 1 или 0. */
+        /* Первый ход: строго 1 (ваш) или 0 (соперника), чтобы сравнение
+           if (turn) всегда срабатывало правильно */
         int turn = (whoFirst == 1) ? 1 : 0;
 
         while (myAliveCount > 0 && mySunkCount < MAX_SHIPS && g_action == 0) {
