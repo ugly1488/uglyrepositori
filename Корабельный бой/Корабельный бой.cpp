@@ -1,4 +1,4 @@
-#include <stdio.h>      // подключаем стандартный ввод/вывод (printf, fgets и т.д.)
+﻿#include <stdio.h>      // подключаем стандартный ввод/вывод (printf, fgets и т.д.)
 #include <stdlib.h>     // подключаем утилиты (rand, srand, strtol, system)
 #include <string.h>     // подключаем работу со строками (strlen, strchr, strcspn, memmove)
 #include <time.h>       // подключаем время (time для зерна генератора случайных чисел)
